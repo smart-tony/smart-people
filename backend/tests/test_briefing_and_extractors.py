@@ -37,6 +37,27 @@ class BriefingShapeTest(unittest.TestCase):
         self.assertEqual(item["title"], "TikTok升级AI营销工具")
         self.assertIn("updated_at", payload)
 
+    def test_local_date_bounds_cover_shanghai_morning_scrape(self):
+        from datetime import datetime, timezone
+        from zoneinfo import ZoneInfo
+        from settings import local_date_bounds
+
+        sh = ZoneInfo("Asia/Shanghai")
+        # 上海 2026-07-10 06:30 = UTC 2026-07-09 22:30，应归入上海「7月10日」
+        sample = datetime(2026, 7, 9, 22, 30, 0, tzinfo=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        start, end = local_date_bounds("2026-07-10")
+        self.assertLessEqual(start, sample)
+        self.assertLess(sample, end)
+
+        # 上海 2026-07-10 07:59 仍在同一天
+        sample2 = datetime(2026, 7, 9, 23, 59, 0, tzinfo=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        self.assertLess(sample2, end)
+
+        # 上海 2026-07-10 08:00 = UTC 2026-07-10 00:00
+        day_start_utc = datetime(2026, 7, 10, 0, 0, 0, tzinfo=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        self.assertLessEqual(start, day_start_utc)
+        self.assertLess(day_start_utc, end)
+
 
 class ExtractorNoiseTest(unittest.TestCase):
     def test_extract_publish_date_prefers_raw_html_date_nodes(self):

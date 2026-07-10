@@ -1,7 +1,9 @@
 import json
 import os
 import secrets
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
@@ -171,6 +173,33 @@ def get_server_host() -> str:
 
 def get_server_port() -> int:
     return _env_int("PORT", 8000)
+
+
+def get_app_tz() -> ZoneInfo:
+    """业务日界线时区，与自动刷新窗口一致。默认 Asia/Shanghai。"""
+    return ZoneInfo(os.getenv("LOGISTICS_AUTO_REFRESH_TZ", "Asia/Shanghai"))
+
+
+def today_local() -> str:
+    """当前业务时区的日期 YYYY-MM-DD（用于「今天」判定）。"""
+    return datetime.now(get_app_tz()).strftime("%Y-%m-%d")
+
+
+def local_date_bounds(date_str: str | None = None) -> tuple[str, str]:
+    """将业务时区某一天映射为 scraped_at（UTC 存储）的查询区间 [start, end)。
+
+    scraped_at 以 UTC 写入；按上海「今天」查库时需用本地 0 点对应的 UTC 边界。
+    """
+    tz = get_app_tz()
+    if date_str:
+        day = datetime.strptime(date_str, "%Y-%m-%d").date()
+    else:
+        day = datetime.now(tz).date()
+    start_local = datetime.combine(day, datetime.min.time(), tzinfo=tz)
+    end_local = start_local + timedelta(days=1)
+    start_utc = start_local.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    end_utc = end_local.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    return start_utc, end_utc
 
 
 # ── 认证依赖 ─────────────────────────────────────────────

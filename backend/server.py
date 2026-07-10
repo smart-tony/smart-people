@@ -25,7 +25,7 @@ from routes.llm import router as llm_router
 from routes.scrape import router as scrape_router
 from routes.briefing import router as briefing_router
 from routes.admin import router as admin_router
-from settings import get_cors_origins, load_llm_config, require_auth
+from settings import get_cors_origins, load_llm_config, require_auth, today_local
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_DIR = ROOT / "config"
@@ -60,7 +60,7 @@ def _env_int(name: str, default: int) -> int:
 
 
 AUTO_REFRESH_TZ = ZoneInfo(os.getenv("LOGISTICS_AUTO_REFRESH_TZ", "Asia/Shanghai"))
-AUTO_REFRESH_INTERVAL_SECONDS = max(300, _env_int("LOGISTICS_AUTO_REFRESH_INTERVAL_SECONDS", 21600))
+AUTO_REFRESH_INTERVAL_SECONDS = max(300, _env_int("LOGISTICS_AUTO_REFRESH_INTERVAL_SECONDS", 14400))
 AUTO_REFRESH_START_HOUR = max(0, min(23, _env_int("LOGISTICS_AUTO_REFRESH_START_HOUR", 6)))
 AUTO_REFRESH_END_HOUR = max(0, min(24, _env_int("LOGISTICS_AUTO_REFRESH_END_HOUR", 18)))
 LOGISTICS_HEALTH_MAX_AGE_SECONDS = max(3600, _env_int("LOGISTICS_HEALTH_MAX_AGE_SECONDS", 16 * 3600))
@@ -161,15 +161,9 @@ async def health():
     db_today_count = 0
     counts = {}
     try:
-        from db import count_by_task_between
+        from db import count_by_task
         from fastapi.concurrency import run_in_threadpool
-        shanghai = ZoneInfo("Asia/Shanghai")
-        today_local = datetime.now(shanghai).date()
-        start_local = datetime.combine(today_local, datetime.min.time(), tzinfo=shanghai)
-        end_local = start_local + timedelta(days=1)
-        start_utc = start_local.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-        end_utc = end_local.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-        counts = await run_in_threadpool(count_by_task_between, start_utc, end_utc)
+        counts = await run_in_threadpool(count_by_task, today_local())
         db_today_count = sum(counts.values()) if counts else 0
     except Exception:
         pass

@@ -10,6 +10,8 @@ import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from settings import local_date_bounds, today_local
+
 ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = ROOT / "data" / "weeks.db"
 try:
@@ -159,8 +161,9 @@ def get_published(task_type: str = None, limit: int = 100, date: str = "") -> li
         conditions.append("task_type = ?")
         params.append(task_type)
     if date:
-        conditions.append("scraped_at LIKE ?")
-        params.append(date + "%")
+        start, end = local_date_bounds(date)
+        conditions.append("scraped_at >= ? AND scraped_at < ?")
+        params.extend([start, end])
 
     sql = f"""
         SELECT * FROM items 
@@ -175,8 +178,8 @@ def get_published(task_type: str = None, limit: int = 100, date: str = "") -> li
 
 
 def get_today_items(task_types: list[str] = None, limit: int = 200) -> list[dict]:
-    """获取今天已发布的条目（日报用）"""
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    """获取今天已发布的条目（日报用，按业务时区「今天」）"""
+    start, end = local_date_bounds(today_local())
     conn = get_db()
 
     if task_types:
@@ -184,19 +187,19 @@ def get_today_items(task_types: list[str] = None, limit: int = 200) -> list[dict
         rows = conn.execute(f"""
             SELECT * FROM items
             WHERE status = 'published'
-            AND scraped_at LIKE ?
+            AND scraped_at >= ? AND scraped_at < ?
             AND task_type IN ({placeholders})
             ORDER BY ai_score DESC
             LIMIT ?
-        """, [today + "%"] + task_types + [limit]).fetchall()
+        """, [start, end] + task_types + [limit]).fetchall()
     else:
         rows = conn.execute("""
             SELECT * FROM items
             WHERE status = 'published'
-            AND scraped_at LIKE ?
+            AND scraped_at >= ? AND scraped_at < ?
             ORDER BY ai_score DESC
             LIMIT ?
-        """, (today + "%", limit)).fetchall()
+        """, (start, end, limit)).fetchall()
 
     conn.close()
     return [_row_to_dict(r) for r in rows]
@@ -218,11 +221,12 @@ def count_by_task(date: str = "") -> dict[str, int]:
     """按 task_type 统计条目数"""
     conn = get_db()
     if date:
+        start, end = local_date_bounds(date)
         rows = conn.execute("""
             SELECT task_type, COUNT(*) as cnt FROM items
-            WHERE status='published' AND scraped_at LIKE ?
+            WHERE status='published' AND scraped_at >= ? AND scraped_at < ?
             GROUP BY task_type
-        """, (date + "%",)).fetchall()
+        """, (start, end)).fetchall()
     else:
         rows = conn.execute("""
             SELECT task_type, COUNT(*) as cnt FROM items
@@ -285,13 +289,13 @@ def update_status(source_url: str, status: str):
 
 
 def publish_all_today():
-    """一键发布今天所有候选"""
+    """一键发布今天所有候选（按业务时区「今天」）"""
     conn = get_db()
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    start, end = local_date_bounds(today_local())
     conn.execute("""
         UPDATE items SET status = 'published' 
-        WHERE status = 'candidate' AND scraped_at LIKE ?
-    """, (today + "%",))
+        WHERE status = 'candidate' AND scraped_at >= ? AND scraped_at < ?
+    """, (start, end))
     count = conn.total_changes
     conn.commit()
     conn.close()
@@ -301,13 +305,14 @@ def publish_all_today():
 def get_stats() -> dict:
     """统计概览"""
     conn = get_db()
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    
+    start, end = local_date_bounds(today_local())
+
     total = conn.execute("SELECT COUNT(*) FROM items").fetchone()[0]
     published = conn.execute("SELECT COUNT(*) FROM items WHERE status='published'").fetchone()[0]
     candidates = conn.execute("SELECT COUNT(*) FROM items WHERE status='candidate'").fetchone()[0]
     today_count = conn.execute(
-        "SELECT COUNT(*) FROM items WHERE scraped_at LIKE ?", (today + "%",)
+        "SELECT COUNT(*) FROM items WHERE scraped_at >= ? AND scraped_at < ?",
+        (start, end),
     ).fetchone()[0]
 
     tasks = conn.execute("""

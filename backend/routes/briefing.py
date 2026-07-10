@@ -18,7 +18,7 @@ import httpx
 from fastapi import APIRouter, Depends
 from fastapi.concurrency import run_in_threadpool
 
-from settings import get_data_dir, require_auth
+from settings import get_data_dir, require_auth, today_local
 
 router = APIRouter(prefix="/api/briefing", tags=["晨间星闻"])
 
@@ -85,9 +85,21 @@ POLICY_DISPLAY_TRANSLATION_CACHE = "policy_display_translation_cache.json"
 AI_CACHE_FILE = "ai_cache.json"
 POLICY_DISPLAY_TRANSLATION_LIMIT = int(os.getenv("POLICY_DISPLAY_TRANSLATION_LIMIT", "15"))
 try:
-    MIN_LOGISTICS_ITEMS_PER_TASK = max(0, int(os.getenv("MIN_LOGISTICS_ITEMS_PER_TASK", "10")))
+    MIN_LOGISTICS_ITEMS_PER_TASK = max(0, int(os.getenv("MIN_LOGISTICS_ITEMS_PER_TASK", "4")))
 except ValueError:
-    MIN_LOGISTICS_ITEMS_PER_TASK = 10
+    MIN_LOGISTICS_ITEMS_PER_TASK = 4
+try:
+    MAX_LOGISTICS_FALLBACK_PER_TASK = max(0, int(os.getenv("MAX_LOGISTICS_FALLBACK_PER_TASK", "3")))
+except ValueError:
+    MAX_LOGISTICS_FALLBACK_PER_TASK = 3
+try:
+    MAX_LOGISTICS_FALLBACK_TOTAL = max(0, int(os.getenv("MAX_LOGISTICS_FALLBACK_TOTAL", "8")))
+except ValueError:
+    MAX_LOGISTICS_FALLBACK_TOTAL = 8
+try:
+    _LOGISTICS_STALE_TRIGGER_SECONDS = max(600, int(os.getenv("LOGISTICS_STALE_TRIGGER_SECONDS", "14400")))
+except ValueError:
+    _LOGISTICS_STALE_TRIGGER_SECONDS = 14400
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 _LATIN_RE = re.compile(r"[A-Za-z]")
 _RECRUITMENT_RE = re.compile(
@@ -934,7 +946,7 @@ def _save_logistics_cache(payload: dict) -> None:
         json.dump(normalized, f, ensure_ascii=False, indent=2)
     tmp.replace(target)
     # 同时保存按日期命名的快照
-    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    today_str = today_local()
     daily_target = data_dir / f"logistics_{today_str}.json"
     try:
         with open(daily_target, "w", encoding="utf-8") as f:
@@ -1234,6 +1246,44 @@ def _load_logistics_fallback(query_date: str) -> tuple[dict | None, str]:
     return None, ""
 
 
+def _response_data_age_seconds(response: dict) -> float | None:
+    updated_at = str(response.get("updated_at") or "")
+    if not updated_at:
+        return None
+    try:
+        dt = datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return max(0.0, time.time() - dt.timestamp())
+    except (ValueError, TypeError):
+        return None
+
+
+def _maybe_schedule_stale_refresh(response: dict, query_date: str, today: str, refresh: bool) -> None:
+    """页面访问时若今日数据超过阈值未更新，后台静默触发抓取。"""
+    if refresh or query_date != today:
+        return
+    if response.get("stale"):
+        _schedule_logistics_refresh("stale_page_load")
+        return
+    age = _response_data_age_seconds(response)
+    if age is None or age >= _LOGISTICS_STALE_TRIGGER_SECONDS:
+        _schedule_logistics_refresh("stale_page_load")
+
+
+async def _finalize_and_return_logistics(
+    response: dict,
+    *,
+    remember: bool = False,
+    query_date: str = "",
+    today: str = "",
+    refresh: bool = False,
+) -> dict:
+    finalized = await _finalize_logistics_response(response, remember=remember)
+    _maybe_schedule_stale_refresh(finalized, query_date, today, refresh)
+    return finalized
+
+
 def _schedule_logistics_refresh(reason: str = "") -> None:
     """用户请求只负责秒回；刷新和入库交给后台单任务。"""
     global _logistics_refresh_task, _logistics_refresh_started_at
@@ -1289,7 +1339,7 @@ async def _refresh_logistics_background(reason: str = "") -> None:
             write_error = await _persist_logistics_payload(scraped)
             if write_error:
                 log.warning("数据持久化部分失败: %s", write_error)
-            today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            today = today_local()
             try:
                 from db import get_published
                 db_items = await run_in_threadpool(get_published, date=today, limit=200)
@@ -1341,6 +1391,8 @@ async def _supplement_db_items_by_task(
     db_items: list[dict],
     query_date: str,
     min_per_task: int = MIN_LOGISTICS_ITEMS_PER_TASK,
+    max_fallback_per_task: int = MAX_LOGISTICS_FALLBACK_PER_TASK,
+    max_fallback_total: int = MAX_LOGISTICS_FALLBACK_TOTAL,
 ) -> tuple[list[dict], dict]:
     """按任务模块从历史已发布库补足展示量。
 
@@ -1359,6 +1411,7 @@ async def _supplement_db_items_by_task(
         if item.get("source_url") or item.get("url")
     }
     added_by_task: dict[str, int] = {}
+    total_fallback_added = 0
 
     def valid_for_task(item: dict, task_type: str) -> bool:
         if (item.get("task_type") or item.get("task")) != task_type:
@@ -1368,11 +1421,21 @@ async def _supplement_db_items_by_task(
         return True
 
     for task_type, _label in LOGISTICS_TASKS:
+        if max_fallback_total > 0 and total_fallback_added >= max_fallback_total:
+            break
+
         current_count = sum(1 for item in supplemented if valid_for_task(item, task_type))
         if current_count >= min_per_task:
             continue
 
         need = min_per_task - current_count
+        if max_fallback_per_task > 0:
+            need = min(need, max_fallback_per_task)
+        if max_fallback_total > 0:
+            need = min(need, max_fallback_total - total_fallback_added)
+        if need <= 0:
+            continue
+
         try:
             historical = await run_in_threadpool(get_published, task_type=task_type, limit=max(100, min_per_task * 5))
         except Exception:
@@ -1390,13 +1453,18 @@ async def _supplement_db_items_by_task(
             supplemented.append(item)
             seen_urls.add(url)
             added_by_task[task_type] = added_by_task.get(task_type, 0) + 1
+            total_fallback_added += 1
             need -= 1
             if need <= 0:
+                break
+            if max_fallback_total > 0 and total_fallback_added >= max_fallback_total:
                 break
 
     return supplemented, {
         "enabled": True,
         "min_per_task": min_per_task,
+        "max_fallback_per_task": max_fallback_per_task,
+        "max_fallback_total": max_fallback_total,
         "added": sum(added_by_task.values()),
         "added_by_task": added_by_task,
     }
@@ -1442,7 +1510,7 @@ async def get_logistics_dates():
         dates.update(await run_in_threadpool(get_dates_with_data, 30))
     except Exception:
         pass
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    today = today_local()
     dates.add(today)
     return {"dates": sorted(dates, reverse=True)[:30]}
 
@@ -1456,7 +1524,7 @@ async def get_logistics(date: str = "", refresh: bool = False):
     """
     from db import get_published
 
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    today = today_local()
     query_date = date if date and re.fullmatch(r"\d{4}-\d{2}-\d{2}", date) else today
     now = time.time()
 
@@ -1466,11 +1534,12 @@ async def get_logistics(date: str = "", refresh: bool = False):
         and _cache_logistics.get("date") == query_date
         and (now - _cache_time_logistics) < _CACHE_TTL
     ):
-        return await _finalize_logistics_response({
-            **_cache_logistics,
-            "cached": True,
-            "cache_age_sec": int(now - _cache_time_logistics),
-        })
+        return await _finalize_and_return_logistics(
+            {**_cache_logistics, "cached": True, "cache_age_sec": int(now - _cache_time_logistics)},
+            query_date=query_date,
+            today=today,
+            refresh=refresh,
+        )
 
     db_error = ""
     try:
@@ -1486,16 +1555,25 @@ async def get_logistics(date: str = "", refresh: bool = False):
             if fill_meta.get("added"):
                 response["fallback_fill"] = fill_meta
                 response["stale_mixed"] = True
-            return await _finalize_logistics_response(response, remember=True)
+            return await _finalize_and_return_logistics(
+                response,
+                remember=True,
+                query_date=query_date,
+                today=today,
+                refresh=refresh,
+            )
 
     if not refresh:
         fallback, source = _load_logistics_fallback(query_date)
         if fallback:
             if query_date == today:
                 _schedule_logistics_refresh("fallback-returned")
-            return await _finalize_logistics_response(
+            return await _finalize_and_return_logistics(
                 _format_logistics_cache_response(fallback, query_date, source=source, error=db_error),
                 remember=True,
+                query_date=query_date,
+                today=today,
+                refresh=refresh,
             )
         if query_date == today:
             _schedule_logistics_refresh("no-cache")

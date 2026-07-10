@@ -35,7 +35,7 @@ BASE_URL = "http://127.0.0.1:8000"
 REFRESH_TZ = ZoneInfo("Asia/Shanghai")
 REFRESH_START_HOUR = 6
 REFRESH_END_HOUR = 18
-REFRESH_INTERVAL_SECONDS = 21600
+REFRESH_INTERVAL_SECONDS = 14400
 
 
 def in_refresh_window(now: datetime) -> bool:
