@@ -142,7 +142,11 @@ _LOW_VALUE_POLICY_RE = re.compile(
     r"about us|contact us|webinars?|events?|press releases?|speeches?|"
     r"site map|search results|login|register|download app|"
     r"仅为标题|无具体政策|无直接影响|不涉及清关政策|系统优化|"
-    r"物流影响需人工复核",
+    r"物流影响需人工复核|"
+    r"javascript is not enabled|sanctions list service application|"
+    r"cannot run the sanctions list service|"
+    r"sanctions list search|consolidated sanctions list|non-sdn lists|"
+    r"sign up for .* sanctions",
     re.I,
 )
 _HARD_LOW_VALUE_POLICY_RE = re.compile(
@@ -155,7 +159,10 @@ _HARD_LOW_VALUE_POLICY_RE = re.compile(
 _LOW_VALUE_POLICY_TITLES_RE = re.compile(
     r"^(?:Unverified List|Denied Persons List|Entity List|SDN List|"
     r"Consolidated Screening List|Western Hemisphere|Japan, Korea & APEC|"
-    r"South & Central Asia|Trade\.gov Consolidated Screening List)$",
+    r"South & Central Asia|Trade\.gov Consolidated Screening List|"
+    r"Consolidated Sanctions List(?: \(Non-SDN Lists\))?|"
+    r"Sanctions List Search|Sanctions List Service(?: \(SLS\))?|"
+    r"Iran Sanctions)$",
     re.I,
 )
 
@@ -176,12 +183,12 @@ def _ai_cache_path() -> Path:
     return get_data_dir() / AI_CACHE_FILE
 
 
-def _is_mostly_english(text: str) -> bool:
+def _is_mostly_english(text: str, *, min_latin: int = 40) -> bool:
     if not text:
         return False
     latin_count = len(_LATIN_RE.findall(text))
     cjk_count = len(_CJK_RE.findall(text))
-    return latin_count >= 80 and latin_count > max(cjk_count * 3, 40)
+    return latin_count >= min_latin and latin_count > max(cjk_count * 3, 20)
 
 
 def _is_policy_display_item(item: dict) -> bool:
@@ -350,7 +357,7 @@ def _needs_policy_display_translation(item: dict) -> bool:
         str(item.get(key) or "")
         for key in ("title", "summary", "ai_summary", "analysis", "ai_analysis", "body_text")
     )
-    return _is_mostly_english(text)
+    return _is_mostly_english(text, min_latin=30)
 
 
 def _needs_industry_display_translation(item: dict) -> bool:
