@@ -58,6 +58,24 @@ class BriefingShapeTest(unittest.TestCase):
         self.assertLessEqual(start, day_start_utc)
         self.assertLess(day_start_utc, end)
 
+    def test_beijing_refresh_schedule_slots(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        from settings import allow_page_stale_refresh, next_scheduled_refresh
+
+        sh = ZoneInfo("Asia/Shanghai")
+        before = datetime(2026, 7, 13, 8, 0, tzinfo=sh)
+        self.assertEqual(next_scheduled_refresh(before).strftime("%H:%M"), "08:30")
+        mid = datetime(2026, 7, 13, 9, 0, tzinfo=sh)
+        self.assertEqual(next_scheduled_refresh(mid).strftime("%H:%M"), "10:00")
+        after_noon = datetime(2026, 7, 13, 12, 0, tzinfo=sh)
+        self.assertEqual(next_scheduled_refresh(after_noon).strftime("%H:%M"), "14:00")
+        evening = datetime(2026, 7, 13, 18, 0, tzinfo=sh)
+        nxt = next_scheduled_refresh(evening)
+        self.assertEqual(nxt.strftime("%Y-%m-%d %H:%M"), "2026-07-14 08:30")
+        self.assertFalse(allow_page_stale_refresh(evening))
+        self.assertTrue(allow_page_stale_refresh(datetime(2026, 7, 13, 10, 30, tzinfo=sh)))
+
 
 class ExtractorNoiseTest(unittest.TestCase):
     def test_extract_publish_date_prefers_raw_html_date_nodes(self):

@@ -26,6 +26,7 @@ from featured import (
     load_featured_store,
 )
 from settings import get_data_dir, require_auth, today_local
+from settings import allow_page_stale_refresh
 
 router = APIRouter(prefix="/api/briefing", tags=["晨间星闻"])
 
@@ -1274,8 +1275,12 @@ def _response_data_age_seconds(response: dict) -> float | None:
 
 
 def _maybe_schedule_stale_refresh(response: dict, query_date: str, today: str, refresh: bool) -> None:
-    """页面访问时若今日数据超过阈值未更新，后台静默触发抓取。"""
+    """页面访问时若今日数据超过阈值未更新，后台静默触发抓取。
+    仅北京时间首档～末档后 1 小时内允许，晚上不补抓。
+    """
     if refresh or query_date != today:
+        return
+    if not allow_page_stale_refresh():
         return
     if response.get("stale"):
         _schedule_logistics_refresh("stale_page_load")

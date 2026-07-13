@@ -176,8 +176,74 @@ def get_server_port() -> int:
 
 
 def get_app_tz() -> ZoneInfo:
-    """业务日界线时区，与自动刷新窗口一致。默认 Asia/Shanghai。"""
+    """业务日界线时区，与自动刷新窗口一致。默认 Asia/Shanghai（北京时间）。"""
     return ZoneInfo(os.getenv("LOGISTICS_AUTO_REFRESH_TZ", "Asia/Shanghai"))
+
+
+def get_auto_refresh_times() -> list[tuple[int, int]]:
+    """自动抓取时刻表（北京时间），默认 08:30 / 10:00 / 14:00。
+
+    环境变量 LOGISTICS_AUTO_REFRESH_TIMES=08:30,10:00,14:00
+    """
+    raw = os.getenv("LOGISTICS_AUTO_REFRESH_TIMES", "08:30,10:00,14:00").strip()
+    parsed: list[tuple[int, int]] = []
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            hh, mm = part.split(":", 1)
+            hour = int(hh)
+            minute = int(mm)
+            if 0 <= hour <= 23 and 0 <= minute <= 59:
+                parsed.append((hour, minute))
+        except ValueError:
+            continue
+    if not parsed:
+        return [(8, 30), (10, 0), (14, 0)]
+    return sorted(set(parsed))
+
+
+def next_scheduled_refresh(now: datetime | None = None) -> datetime:
+    """返回下一个抓取时刻（带时区）。"""
+    tz = get_app_tz()
+    now = now or datetime.now(tz)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=tz)
+    else:
+        now = now.astimezone(tz)
+
+    for hour, minute in get_auto_refresh_times():
+        candidate = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if candidate > now:
+            return candidate
+    first_h, first_m = get_auto_refresh_times()[0]
+    tomorrow = now + timedelta(days=1)
+    return tomorrow.replace(hour=first_h, minute=first_m, second=0, microsecond=0)
+
+
+def seconds_until_next_refresh(now: datetime | None = None) -> int:
+    target = next_scheduled_refresh(now)
+    now = now or datetime.now(get_app_tz())
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=get_app_tz())
+    return max(30, int((target - now).total_seconds()))
+
+
+def allow_page_stale_refresh(now: datetime | None = None) -> bool:
+    """页面过期补抓是否允许。首档到末档后 1 小时内允许，晚上不允许。"""
+    tz = get_app_tz()
+    now = now or datetime.now(tz)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=tz)
+    else:
+        now = now.astimezone(tz)
+    times = get_auto_refresh_times()
+    first_h, first_m = times[0]
+    last_h, last_m = times[-1]
+    start = now.replace(hour=first_h, minute=first_m, second=0, microsecond=0)
+    end = now.replace(hour=last_h, minute=last_m, second=0, microsecond=0) + timedelta(hours=1)
+    return start <= now <= end
 
 
 def today_local() -> str:

@@ -17,13 +17,11 @@ services:
       - APP_HOST=0.0.0.0
       - PORT=8000
 
-      # 定时刷新：上海时间 06:00-18:00，每 14400 秒抓取一次，也就是 4 小时
+      # 定时刷新：北京时间每天 08:30 / 10:00 / 14:00 三档，晚上不抓
       - LOGISTICS_AUTO_REFRESH_TZ=Asia/Shanghai
-      - LOGISTICS_AUTO_REFRESH_START_HOUR=6
-      - LOGISTICS_AUTO_REFRESH_END_HOUR=18
-      - LOGISTICS_AUTO_REFRESH_INTERVAL_SECONDS=14400
+      - LOGISTICS_AUTO_REFRESH_TIMES=08:30,10:00,14:00
       - LOGISTICS_STALE_TRIGGER_SECONDS=14400
-      - LOGISTICS_HEALTH_MAX_AGE_SECONDS=57600
+      - LOGISTICS_HEALTH_MAX_AGE_SECONDS=72000
 
       # 正文处理：trafilatura 提取正文，超长正文再交给 LLM 精炼
       - CLEAN_WITH_LLM=false
@@ -38,5 +36,5 @@ services:
       timeout: 10s
       retries: 3
 
-  # 定时刷新由 morning-news 服务内置 _auto_refresh_loop 负责，默认 06:00-18:00 每 14400 秒一次。
+  # 定时刷新由 morning-news 服务内置 _auto_refresh_loop 负责：北京时间 08:30/10:00/14:00。
   # Docker 部署不再启动 cron_scraper.py --loop 或额外 sidecar，避免重复抓取。
