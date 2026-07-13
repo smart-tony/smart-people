@@ -36,10 +36,6 @@ body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC",s
 .radar-note{background:#fff;border:1px solid var(--border);border-radius:8px;padding:13px 16px;margin-bottom:18px;color:var(--text-sub);font-size:13px;display:flex;justify-content:flex-end;gap:12px}
 .radar-note strong{color:var(--brand-dark)}
 .radar-note #updatedAt{color:var(--muted);font-size:12px;white-space:nowrap}
-.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:20px}
-.stat{background:#fff;border:1px solid var(--border);border-radius:8px;padding:14px 16px}
-.stat-v{font-size:26px;line-height:1;font-weight:800;color:var(--brand-dark)}
-.stat-l{font-size:12px;color:var(--muted);margin-top:6px}
 
 .section{margin:22px 0 30px}
 .section-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:10px}
@@ -117,10 +113,6 @@ body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC",s
   .cat-count{display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:20px;margin:0;padding:0 6px;border-radius:10px;background:#eef3ff;color:var(--brand);font-size:10px;line-height:1;font-weight:800;opacity:1}
   .cat-pill.active .cat-count{background:rgba(255,255,255,.2);color:#fff}
   .grid{grid-template-columns:1fr}
-  .stats{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:14px}
-  .stat{padding:10px 8px;min-width:0}
-  .stat-v{font-size:19px}
-  .stat-l{font-size:10px;line-height:1.3;white-space:normal}
   .radar-note{display:flex;justify-content:flex-end;padding:8px 11px;font-size:11px;line-height:1.4;margin-bottom:12px}
   .radar-note #updatedAt{font-size:11px;white-space:normal;text-align:right;max-width:100%}
   .section{margin:16px 0 22px}
@@ -140,8 +132,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC",s
   .panel-desc{font-size:14px;line-height:1.85}
 }
 @media(max-width:380px){
-  .stats{grid-template-columns:repeat(3,minmax(0,1fr))}
-  .stat-v{font-size:17px}
+  .radar-note{padding:6px 10px;font-size:10px}
 }
 </style>
 </head>
@@ -295,15 +286,6 @@ function renderTabs(){
     return `<button class="cat-pill ${active===s.id?'active':''}" onclick="setActive('${s.id}')">${s.label}<span class="cat-count">${n}</span></button>`;
   }).join('');
 }
-function renderStats(items){
-  const c=counts();
-  const label=active==='featured'?'今日精选':(active==='industry'||active==='policy'||active==='wiki'||active==='tech'?'本板块':'当前展示');
-  return `<div class="stats">
-    <div class="stat"><div class="stat-v">${items.length}</div><div class="stat-l">${label}条目</div></div>
-    <div class="stat"><div class="stat-v">${new Set(allItems.map(i=>i.source)).size}</div><div class="stat-l">信息源</div></div>
-    <div class="stat"><div class="stat-v">${c.policy||0}</div><div class="stat-l">政策风险</div></div>
-  </div>`;
-}
 function featuredCard(item){
   const st=STYLE[item.section]||STYLE.policy;
   const h=host(item.url);
@@ -372,16 +354,12 @@ function render(){
       document.getElementById('content').innerHTML='<div class="empty">今日精选准备中，可先看政策动态或行业动态。</div>';
       return;
     }
-    let html=renderStats(featuredItems);
-    html+=featuredSection(featuredItems);
-    document.getElementById('content').innerHTML=html;
+    document.getElementById('content').innerHTML=featuredSection(featuredItems);
     return;
   }
   const shown=allItems.filter(i=>i.section===active);
   if(!shown.length){document.getElementById('content').innerHTML='<div class="empty">这一栏暂时没有新星闻。</div>';return}
-  let html=renderStats(shown);
-  html+=sectionBlock(active,shown);
-  document.getElementById('content').innerHTML=html;
+  document.getElementById('content').innerHTML=sectionBlock(active,shown);
 }
 function setActive(id){active=id;render()}
 async function fetchJson(url){
@@ -406,8 +384,7 @@ async function loadMorningNews(refresh){
     const updated=featured.updated_at||logistics.updated_at||ai.updated_at||new Date().toISOString();
     let time='刚刚';
     try{time=new Date(updated).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}catch(e){}
-    const featLabel=featuredMeta.finalized?'今日精选':'今日精选（规则占位）';
-    document.getElementById('updatedAt').textContent=`${todayText()} · ${time} 更新 · ${featLabel}`;
+    document.getElementById('updatedAt').textContent=`${todayText()} · ${time} 更新`;
     render();
   }catch(e){
     document.getElementById('content').innerHTML='<div class="error">加载失败：'+esc(e.message)+'</div>';
