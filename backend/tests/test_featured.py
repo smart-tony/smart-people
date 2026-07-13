@@ -30,6 +30,47 @@ class FeaturedScoringTest(unittest.TestCase):
         self.assertEqual(scored["theme"], "清关合规")
         self.assertGreater(scored["featured_score"], 80)
 
+    def test_sales_noise_excluded_from_featured(self):
+        from featured import _passes_hard_filters
+
+        soft = {
+            "title": "俄罗斯二手市场迎来爆发！Wildberries 上线货到付款",
+            "summary": "WB Resale C2C 二手交易服务升级。",
+            "source_url": "https://www.chwang.com/news/207650290546",
+            "task_type": "logistics-daily",
+        }
+        brand = {
+            "title": "预判落地：出海硬件价格战开打，白牌先离场｜Hermes品牌信号周报",
+            "summary": "Anker 价格战，品牌周报。",
+            "source_url": "https://www.cifnews.com/article/123",
+            "task_type": "crossborder-platform",
+        }
+        crime = {
+            "title": "世界海关 历时两年调查，巴拿马26名码头工人涉毒被捕！",
+            "summary": "缉毒走私团伙可卡因。",
+            "source_url": "https://www.5688.cn/news/abc",
+            "task_type": "logistics-daily",
+        }
+        self.assertFalse(_passes_hard_filters(soft))
+        self.assertFalse(_passes_hard_filters(brand))
+        self.assertFalse(_passes_hard_filters(crime))
+
+    def test_port_disruption_scores_as_sales_priority(self):
+        from featured import score_candidate
+
+        item = {
+            "title": "霍尔木兹海峡又封了，苏伊士运河通行费即将大涨",
+            "summary": "霍尔木兹海峡封锁导致航运受阻，苏伊士通行费上涨。",
+            "source_url": "https://www.5688.cn/news/hormuz",
+            "source_name": "物流巴巴",
+            "task_type": "logistics-daily",
+            "ai_score": 5.0,
+        }
+        scored = score_candidate(item)
+        self.assertEqual(scored["theme"], "港口突发")
+        self.assertGreaterEqual(scored["featured_priority"], 0)
+        self.assertLessEqual(scored["featured_priority"], 1)
+
     def test_featured_response_falls_back_to_rules(self):
         from featured import get_featured_response
 

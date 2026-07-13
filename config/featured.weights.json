@@ -1,14 +1,16 @@
 {
   "max_items": 5,
   "max_candidates": 15,
+  "min_theme_score": 40,
   "themes": [
     {
       "id": "清关合规",
       "priority": 0,
       "weight": 100,
       "keywords": [
-        "CPSC", "CBP", "清关", "查验", "合规", "eFiling", "CSMS", "PGA", "扣货",
-        "FDA", "EPA", "进口申报", "合规提醒", "缓冲期", "HTS", "扣关"
+        "CPSC", "CBP", "清关", "查验", "eFiling", "CSMS", "PGA", "扣货",
+        "FDA", "EPA", "进口申报", "合规提醒", "缓冲期", "HTS", "扣关",
+        "查验风险", "清关要求"
       ]
     },
     {
@@ -16,8 +18,8 @@
       "priority": 0,
       "weight": 95,
       "keywords": [
-        "海关", "海关总署", "海关公告", "入境", "出境", "监管", "报关", "原产地",
-        "HS编码", "HS code", "归类", "检验检疫"
+        "海关总署", "海关公告", "海关政策", "入境监管", "出境监管", "报关", "原产地",
+        "HS编码", "HS code", "归类", "检验检疫", "海关新规"
       ]
     },
     {
@@ -26,62 +28,68 @@
       "weight": 95,
       "keywords": [
         "关税", "税率", "Section 301", "Section 232", "反倾销", "反补贴", "贸易救济",
-        "USTR", "CBP", "de minimis", "税则", "贸易摩擦", "加征"
+        "USTR", "de minimis", "税则", "贸易摩擦", "加征", "对俄制裁", "制裁法案"
+      ]
+    },
+    {
+      "id": "港口突发",
+      "priority": 0,
+      "weight": 90,
+      "keywords": [
+        "霍尔木兹", "苏伊士", "红海", "海峡", "港口停摆", "停摆", "封航", "封锁",
+        "港口拥堵", "罢工", "遭袭", "货船遭袭", "通行费", "空域关闭",
+        "port congestion", "台风", "巴威", "宁波港", "上海港", "地缘"
       ]
     },
     {
       "id": "运价舱位",
-      "priority": 1,
-      "weight": 70,
+      "priority": 0,
+      "weight": 88,
       "keywords": [
-        "运价", "运费", "舱位", "空派", "空运", "海运", "附加费", "surcharge",
-        "ocean freight", "air cargo", "container rate", "blank sailing", "船公司"
+        "运价", "运费", "舱位", "租金", "租船", "空派", "空运", "海运", "附加费",
+        "surcharge", "ocean freight", "air cargo", "container rate", "blank sailing",
+        "船公司", "淡季", "涨价", "通行费大涨"
       ]
     },
     {
       "id": "出货风险",
       "priority": 1,
-      "weight": 65,
+      "weight": 75,
       "keywords": [
-        "出货风险", "延误", "时效", "爆仓", "甩柜", "扣货", "查验率", "入仓",
-        "FBA", "海外仓", "派送"
-      ]
-    },
-    {
-      "id": "港口突发",
-      "priority": 1,
-      "weight": 60,
-      "keywords": [
-        "港口拥堵", "罢工", "封锁", "红海", "海峡", "战争", "冲突", "空域关闭",
-        "port congestion", "congestion", "weather", "台风", "地缘"
+        "出货风险", "延误", "时效", "爆仓", "甩柜", "查验率", "入仓",
+        "订单或将延误", "成本、时效", "双重承压", "派送延误"
       ]
     },
     {
       "id": "平台物流",
       "priority": 2,
-      "weight": 45,
+      "weight": 40,
       "keywords": [
-        "亚马逊", "Amazon", "TikTok", "Temu", "SHEIN", "FBA", "平台物流",
-        "入仓规则", "物流规则", "履约"
+        "FBA入仓", "平台物流", "入仓规则", "物流规则", "海外仓规则",
+        "亚马逊物流", "Temu物流", "TikTok物流"
       ]
     }
   ],
   "exclude_keywords": [
     "开店", "选品", "测评", "招聘", "Prime Day", "GMV", "大促战报", "战报",
-    "一键开通", "服务商", "峰会", "沙龙"
+    "一键开通", "服务商", "峰会", "沙龙",
+    "二手", "C2C", "Resale", "货到付款",
+    "价格战", "白牌", "品牌信号", "品牌周报", "周报W",
+    "涉毒", "缉毒", "可卡因", "毒品", "被捕", "贩毒", "走私团伙"
   ],
   "source_boost": {
-    "mjzj.com": 12,
-    "cifnews.com": 6,
+    "mjzj.com": 8,
+    "cifnews.com": 4,
+    "5688.cn": 10,
     "cbp.gov": 15,
     "ustr.gov": 15,
     "customs.gov.cn": 15
   },
   "task_boost": {
     "policy-official": 10,
-    "global-news": 6,
-    "shipping-port": 4,
-    "logistics-daily": 3
+    "global-news": 8,
+    "shipping-port": 10,
+    "logistics-daily": 8
   },
   "platform_logistics_max": 1
 }

@@ -89,7 +89,7 @@ def classify_section(item: dict) -> str:
 
 
 def _detect_theme(text: str, weights: dict) -> tuple[str, float]:
-    best_theme = "出货风险"
+    best_theme = ""
     best_score = 0.0
     for theme in weights.get("themes") or []:
         theme_id = str(theme.get("id") or "")
@@ -103,6 +103,8 @@ def _detect_theme(text: str, weights: dict) -> tuple[str, float]:
             if total > best_score:
                 best_score = total
                 best_theme = theme_id
+    if not best_theme:
+        return "出货风险", 0.0
     return best_theme, best_score
 
 
@@ -175,6 +177,7 @@ def score_candidate(item: dict, weights: dict | None = None) -> dict:
         "theme": theme,
         "featured_score": round(score, 2),
         "featured_priority": priority,
+        "theme_score": theme_score,
         "section": classify_section(item),
     }
 
@@ -182,13 +185,18 @@ def score_candidate(item: dict, weights: dict | None = None) -> dict:
 def build_featured_candidates(date: str | None = None, limit: int | None = None) -> list[dict]:
     weights = load_featured_weights()
     max_candidates = limit or int(weights.get("max_candidates") or 15)
+    min_theme_score = float(weights.get("min_theme_score") or 0)
     day = date or today_local()
     raw_items = get_today_items(task_types=sorted(FEATURED_TASKS), limit=300, date=day)
     scored: list[dict] = []
     for item in raw_items:
         if not _passes_hard_filters(item, weights):
             continue
-        scored.append(score_candidate(item, weights))
+        row = score_candidate(item, weights)
+        # 主题命中分过低 = 没有销售向信号，不进精选
+        if float(row.get("theme_score") or 0) < min_theme_score:
+            continue
+        scored.append(row)
 
     scored.sort(
         key=lambda row: (
