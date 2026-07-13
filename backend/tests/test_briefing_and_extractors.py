@@ -75,6 +75,24 @@ class BriefingShapeTest(unittest.TestCase):
         self.assertEqual(nxt.strftime("%Y-%m-%d %H:%M"), "2026-07-14 08:30")
         self.assertFalse(allow_page_stale_refresh(evening))
         self.assertTrue(allow_page_stale_refresh(datetime(2026, 7, 13, 10, 30, tzinfo=sh)))
+        self.assertFalse(allow_page_stale_refresh(datetime(2026, 7, 13, 8, 29, tzinfo=sh)))
+        self.assertTrue(allow_page_stale_refresh(datetime(2026, 7, 13, 15, 0, tzinfo=sh)))
+        self.assertFalse(allow_page_stale_refresh(datetime(2026, 7, 13, 15, 1, tzinfo=sh)))
+
+    def test_auto_refresh_loop_source_has_no_undefined_names(self):
+        import ast
+        from pathlib import Path
+
+        src = Path(__file__).resolve().parents[1] / "server.py"
+        tree = ast.parse(src.read_text(encoding="utf-8"))
+        # 确保循环体内不再引用未导入的 next_scheduled_refresh
+        loop_fn = next(
+            n for n in tree.body
+            if isinstance(n, (ast.AsyncFunctionDef, ast.FunctionDef)) and n.name == "_auto_refresh_loop"
+        )
+        names = {node.id for node in ast.walk(loop_fn) if isinstance(node, ast.Name)}
+        self.assertNotIn("next_scheduled_refresh", names)
+        self.assertIn("seconds_until_next_refresh", names)
 
 
 class ExtractorNoiseTest(unittest.TestCase):

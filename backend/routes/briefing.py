@@ -1585,7 +1585,7 @@ async def get_logistics(date: str = "", refresh: bool = False):
     if not refresh:
         fallback, source = _load_logistics_fallback(query_date)
         if fallback:
-            if query_date == today:
+            if query_date == today and allow_page_stale_refresh():
                 _schedule_logistics_refresh("fallback-returned")
             return await _finalize_and_return_logistics(
                 _format_logistics_cache_response(fallback, query_date, source=source, error=db_error),
@@ -1594,13 +1594,13 @@ async def get_logistics(date: str = "", refresh: bool = False):
                 today=today,
                 refresh=refresh,
             )
-        if query_date == today:
+        if query_date == today and allow_page_stale_refresh():
             _schedule_logistics_refresh("no-cache")
         return {
             "items": [],
             "total": 0,
             "date": query_date,
-            "refreshing": query_date == today,
+            "refreshing": query_date == today and allow_page_stale_refresh(),
             "error": db_error or f"暂无 {query_date} 的缓存数据，后台正在刷新",
         }
 

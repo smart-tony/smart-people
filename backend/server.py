@@ -94,7 +94,6 @@ async def _auto_refresh_loop():
     while True:
         now_local = datetime.now(AUTO_REFRESH_TZ)
         wait_sec = seconds_until_next_refresh(now_local)
-        next_at = next_scheduled_refresh(now_local)
         # 分段睡，避免超长 sleep 难排查；最多每次睡 1 小时
         while wait_sec > 90:
             await asyncio.sleep(min(wait_sec - 30, 3600))

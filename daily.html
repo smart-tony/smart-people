@@ -300,7 +300,7 @@ function featuredCard(item){
     </div>
     <div class="item-title">${esc(item.title)}</div>
     ${what?`<div class="featured-block"><div class="featured-label">发生了什么</div><div class="featured-text">${esc(trimText(what,180))}</div></div>`:''}
-    ${impact?`<div class="featured-block"><div class="featured-label">有什么影响</div><div class="featured-text">${esc(trimText(impact,180))}</div></div>`:(what?`<div class="item-summary">${esc(trimText(what))}</div>`:'')}
+    ${impact?`<div class="featured-block"><div class="featured-label">有什么影响</div><div class="featured-text">${esc(trimText(impact,180))}</div></div>`:''}
     ${h?`<div class="item-link"><a href="${esc(item.url)}" target="_blank" onclick="event.stopPropagation()">${esc(h)}</a></div>`:''}
   </div>`;
 }
