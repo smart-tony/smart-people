@@ -17,7 +17,14 @@ from pathlib import Path
 import httpx
 from fastapi import APIRouter, Depends
 from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel, Field
 
+from featured import (
+    build_featured_candidates,
+    finalize_featured,
+    get_featured_response,
+    load_featured_store,
+)
 from settings import get_data_dir, require_auth, today_local
 
 router = APIRouter(prefix="/api/briefing", tags=["晨间星闻"])
@@ -1674,6 +1681,63 @@ def _format_logistics_response(db_items: list[dict], date: str, from_db: bool = 
     if error:
         resp["error"] = error
     return resp
+
+
+class FeaturedFinalizeRequest(BaseModel):
+    source_urls: list[str] = Field(default_factory=list, description="定稿条目原文链接，最多 5 条")
+    date: str = Field(default="", description="YYYY-MM-DD，默认今天")
+    use_llm: bool = Field(default=True, description="定稿后是否统一过 LLM 生成发生了什么/影响")
+
+
+@router.get("/featured")
+async def get_featured(date: str = ""):
+    """今日精选：已定稿则返回定稿；否则规则 Top5 占位。"""
+    query_date = date.strip() or today_local()
+    return await run_in_threadpool(get_featured_response, query_date)
+
+
+@router.get("/featured/candidates")
+async def get_featured_candidates(date: str = "", _user: str | None = Depends(require_auth)):
+    """今日精选候选池（加权排序，供管理端勾选）。"""
+    query_date = date.strip() or today_local()
+    candidates = await run_in_threadpool(build_featured_candidates, query_date)
+    store = await run_in_threadpool(load_featured_store, query_date)
+    selected_urls = []
+    if store and store.get("items"):
+        selected_urls = [
+            str(item.get("source_url") or "").strip()
+            for item in store.get("items") or []
+            if item.get("source_url")
+        ]
+    return {
+        "date": query_date,
+        "items": candidates,
+        "total": len(candidates),
+        "finalized": bool(store and store.get("finalized")),
+        "selected_urls": selected_urls,
+    }
+
+
+@router.post("/featured")
+async def post_featured(req: FeaturedFinalizeRequest, _user: str | None = Depends(require_auth)):
+    """定稿今日精选（≤5 条），并统一过 LLM 生成发生了什么/影响。"""
+    if not req.source_urls:
+        return {"ok": False, "error": "请至少选择 1 条候选"}
+    query_date = (req.date or "").strip() or today_local()
+    payload = await run_in_threadpool(
+        finalize_featured,
+        req.source_urls,
+        query_date,
+        req.use_llm,
+    )
+    return {
+        "ok": True,
+        "date": query_date,
+        "total": len(payload.get("items") or []),
+        "items": payload.get("items") or [],
+        "missing_urls": payload.get("missing_urls") or [],
+        "finalized": True,
+    }
 
 
 @router.post("/refresh")

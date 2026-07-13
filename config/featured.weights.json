@@ -1,0 +1,87 @@
+{
+  "max_items": 5,
+  "max_candidates": 15,
+  "themes": [
+    {
+      "id": "清关合规",
+      "priority": 0,
+      "weight": 100,
+      "keywords": [
+        "CPSC", "CBP", "清关", "查验", "合规", "eFiling", "CSMS", "PGA", "扣货",
+        "FDA", "EPA", "进口申报", "合规提醒", "缓冲期", "HTS", "扣关"
+      ]
+    },
+    {
+      "id": "海关政策",
+      "priority": 0,
+      "weight": 95,
+      "keywords": [
+        "海关", "海关总署", "海关公告", "入境", "出境", "监管", "报关", "原产地",
+        "HS编码", "HS code", "归类", "检验检疫"
+      ]
+    },
+    {
+      "id": "关税贸易",
+      "priority": 0,
+      "weight": 95,
+      "keywords": [
+        "关税", "税率", "Section 301", "Section 232", "反倾销", "反补贴", "贸易救济",
+        "USTR", "CBP", "de minimis", "税则", "贸易摩擦", "加征"
+      ]
+    },
+    {
+      "id": "运价舱位",
+      "priority": 1,
+      "weight": 70,
+      "keywords": [
+        "运价", "运费", "舱位", "空派", "空运", "海运", "附加费", "surcharge",
+        "ocean freight", "air cargo", "container rate", "blank sailing", "船公司"
+      ]
+    },
+    {
+      "id": "出货风险",
+      "priority": 1,
+      "weight": 65,
+      "keywords": [
+        "出货风险", "延误", "时效", "爆仓", "甩柜", "扣货", "查验率", "入仓",
+        "FBA", "海外仓", "派送"
+      ]
+    },
+    {
+      "id": "港口突发",
+      "priority": 1,
+      "weight": 60,
+      "keywords": [
+        "港口拥堵", "罢工", "封锁", "红海", "海峡", "战争", "冲突", "空域关闭",
+        "port congestion", "congestion", "weather", "台风", "地缘"
+      ]
+    },
+    {
+      "id": "平台物流",
+      "priority": 2,
+      "weight": 45,
+      "keywords": [
+        "亚马逊", "Amazon", "TikTok", "Temu", "SHEIN", "FBA", "平台物流",
+        "入仓规则", "物流规则", "履约"
+      ]
+    }
+  ],
+  "exclude_keywords": [
+    "开店", "选品", "测评", "招聘", "Prime Day", "GMV", "大促战报", "战报",
+    "一键开通", "服务商", "峰会", "沙龙"
+  ],
+  "source_boost": {
+    "mjzj.com": 12,
+    "cifnews.com": 6,
+    "cbp.gov": 15,
+    "ustr.gov": 15,
+    "customs.gov.cn": 15
+  },
+  "task_boost": {
+    "policy-official": 10,
+    "global-news": 6,
+    "shipping-port": 4,
+    "logistics-daily": 3
+  },
+  "platform_logistics_max": 1
+}

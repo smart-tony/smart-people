@@ -177,9 +177,10 @@ def get_published(task_type: str = None, limit: int = 100, date: str = "") -> li
     return [_row_to_dict(r) for r in rows]
 
 
-def get_today_items(task_types: list[str] = None, limit: int = 200) -> list[dict]:
-    """获取今天已发布的条目（日报用，按业务时区「今天」）"""
-    start, end = local_date_bounds(today_local())
+def get_today_items(task_types: list[str] = None, limit: int = 200, date: str = "") -> list[dict]:
+    """获取指定日期（默认今天，按业务时区）已发布的条目（日报用）。"""
+    day = date.strip() or today_local()
+    start, end = local_date_bounds(day)
     conn = get_db()
 
     if task_types:
