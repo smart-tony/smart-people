@@ -438,13 +438,17 @@ function openItem(el){
   document.getElementById('ps').textContent=(el.dataset.source||'')+' · '+(el.dataset.section||'');
   const analysis=(el.dataset.analysis||'').trim();
   const body=(el.dataset.summary||'').trim();
-  const isWiki=(el.dataset.section||'')==='百运百科';
+  const sectionLabel=el.dataset.section||'';
+  const isWiki=sectionLabel==='百运百科';
+  const isTech=sectionLabel==='科技动态';
   const blocks=[];
   if(analysis){
-    blocks.push(`<div class="panel-block"><div class="panel-block-title">${isWiki?'原文重点总结':'有什么影响'}</div><div class="panel-block-body strong">${esc(analysis)}</div></div>`);
+    const aTitle=isWiki?'原文重点总结':(isTech?'AI 解读':'有什么影响');
+    blocks.push(`<div class="panel-block"><div class="panel-block-title">${aTitle}</div><div class="panel-block-body strong">${esc(analysis)}</div></div>`);
   }
   if(body){
-    blocks.push(`<div class="panel-block"><div class="panel-block-title">${isWiki?'原文摘要':'发生了什么'}</div><div class="panel-block-body">${esc(body)}</div></div>`);
+    const bTitle=isWiki?'原文摘要':(isTech?'原文摘要':'发生了什么');
+    blocks.push(`<div class="panel-block"><div class="panel-block-title">${bTitle}</div><div class="panel-block-body">${esc(body)}</div></div>`);
   }
   document.getElementById('pd').innerHTML=blocks.join('')||'<div class="panel-block-body">暂无可展示摘要。</div>';
   const url=el.dataset.url||'#';
