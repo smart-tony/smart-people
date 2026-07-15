@@ -121,6 +121,15 @@ _RECRUITMENT_RE = re.compile(
     r"\b(?:hiring|job|jobs|career|careers|recruit|recruitment|resume|cv)\b",
     re.I,
 )
+# 公司不接食品类货品，过滤农食/食品相关资讯
+_FOOD_RE = re.compile(
+    r"农食产品|食用农产品|农产品|食品|食物|粮油|粮食|肉类|猪肉|牛肉|鸡肉|鸭肉|禽肉|"
+    r"北京鸭|水果|蔬菜|水产品|海鲜|茶叶|酒类|葡萄酒|乳制品|奶粉|蛋类|饲料|食糖|食用油|"
+    r"坚果|咖啡豆|可可豆|食糖|果品|水海产品|农副食品|副食品|"
+    r"\b(?:wine|dairy|poultry|seafood|fishery|fisheries|fruit|vegetable|beverage|"
+    r"meat products|agri-food|agricultural products|coffee bean|cocoa|frozen food)\b",
+    re.I,
+)
 _ARTICLE_META_PREFIX_RE = re.compile(
     r"^(?:[\u4e00-\u9fffA-Za-z0-9&＋+_.·・\-]{2,30}\s*[•·]\s*)?"
     r"(?:刚刚|\d+\s*(?:秒|分钟|小时|天|周|月)前|20\d{2}[年/-]\d{1,2}[月/-]\d{1,2}(?:日)?)\s*"
@@ -222,6 +231,11 @@ def _is_policy_display_item(item: dict) -> bool:
 
 def _is_recruitment_item(title: str, summary: str, source_url: str = "") -> bool:
     return bool(_RECRUITMENT_RE.search(" ".join([title or "", summary or "", source_url or ""])))
+
+
+def _is_food_item(title: str, summary: str, source_url: str = "") -> bool:
+    """公司不接食品类货品，过滤农食/食品相关资讯。"""
+    return bool(_FOOD_RE.search(" ".join([title or "", summary or "", source_url or ""])))
 
 
 def _clean_common_summary(summary: str, title: str = "") -> str:
@@ -846,6 +860,8 @@ def _normalize_logistics_payload(
         if task == "by56-wiki":
             analysis = _build_by56_analysis(title, summary, body_text)
         if _is_recruitment_item(title, summary, source_url):
+            continue
+        if _is_food_item(title, summary, source_url):
             continue
 
         # 过滤"摘要≈标题"：如果去掉标点后摘要和标题高度相似，说明没有真正内容

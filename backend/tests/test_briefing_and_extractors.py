@@ -216,6 +216,35 @@ class ExtractorNoiseTest(unittest.TestCase):
         self.assertEqual(_clean_feed_title("海运新闻 运价拐点初现"), "运价拐点初现")
         self.assertEqual(_clean_feed_title("世界海关 CBP 清关新规"), "CBP 清关新规")
 
+    def test_food_items_filtered_from_logistics_payload(self):
+        from routes.briefing import _normalize_logistics_payload, _is_food_item
+
+        self.assertTrue(_is_food_item(
+            "欧盟首次对华农食产品启动反倾销调查",
+            "北京鸭案影响中欧贸",
+        ))
+
+        payload = {
+            "items": [
+                {
+                    "title": "欧盟首次对华农食产品启动反倾销调查",
+                    "summary": "北京鸭案影响中欧贸易，涉农食产品反倾销。" + "x" * 40,
+                    "source_url": "https://example.com/food",
+                    "task": "global-news",
+                },
+                {
+                    "title": "美西线运价一周重挫36%",
+                    "summary": "SCFI 指数下跌，四大航线运价集体回落。" + "x" * 30,
+                    "source_url": "https://example.com/freight",
+                    "task": "shipping-port",
+                },
+            ]
+        }
+        out = _normalize_logistics_payload(payload)
+        titles = [it["title"] for it in out.get("items", [])]
+        self.assertIn("美西线运价一周重挫36%", titles)
+        self.assertNotIn("欧盟首次对华农食产品启动反倾销调查", titles)
+
 
 if __name__ == "__main__":
     unittest.main()
