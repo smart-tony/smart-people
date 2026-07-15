@@ -79,6 +79,15 @@ class BriefingShapeTest(unittest.TestCase):
         self.assertTrue(allow_page_stale_refresh(datetime(2026, 7, 13, 15, 0, tzinfo=sh)))
         self.assertFalse(allow_page_stale_refresh(datetime(2026, 7, 13, 15, 1, tzinfo=sh)))
 
+    def test_resolve_query_date_rejects_invalid(self):
+        from settings import resolve_query_date
+
+        self.assertEqual(resolve_query_date("2026-07-13"), "2026-07-13")
+        self.assertEqual(resolve_query_date(" 2026-07-13 "), "2026-07-13")
+        self.assertEqual(resolve_query_date("2026-13-40", default="2099-01-01"), "2099-01-01")
+        self.assertEqual(resolve_query_date("not-a-date", default="2099-01-01"), "2099-01-01")
+        self.assertEqual(resolve_query_date("", default="2099-01-01"), "2099-01-01")
+
     def test_auto_refresh_loop_source_has_no_undefined_names(self):
         import ast
         from pathlib import Path
@@ -182,6 +191,30 @@ class ExtractorNoiseTest(unittest.TestCase):
             5,
         )
         self.assertEqual([a.title for a in ship], ["红海航线风险再次升温"])
+
+    def test_strip_5688_reading_meta_noise(self):
+        from routes.scrape import strip_reading_meta, _clean_feed_title
+        from routes.briefing import _clean_common_summary
+
+        dirty = (
+            "美西线现货合约配售价一周内重挫36.67%。市场... "
+            "4 分钟阅读 · 2026-07-14 · 15 阅读 国际海运 海运运价 运价拐点初现 "
+            "近日 SCFI 指数下跌，四大航线运价集体回落。"
+        )
+        cleaned = strip_reading_meta(dirty)
+        self.assertNotIn("分钟阅读", cleaned)
+        self.assertNotIn("15 阅读", cleaned)
+        self.assertNotIn("国际海运", cleaned)
+        self.assertIn("SCFI", cleaned)
+        self.assertIn("近日", cleaned)
+
+        via_summary = _clean_common_summary(dirty, "运价拐点初现")
+        self.assertNotIn("分钟阅读", via_summary)
+        self.assertNotIn("15 阅读", via_summary)
+        self.assertIn("SCFI", via_summary)
+
+        self.assertEqual(_clean_feed_title("海运新闻 运价拐点初现"), "运价拐点初现")
+        self.assertEqual(_clean_feed_title("世界海关 CBP 清关新规"), "CBP 清关新规")
 
 
 if __name__ == "__main__":

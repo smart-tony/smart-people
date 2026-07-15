@@ -91,6 +91,7 @@ def _migrate(conn: sqlite3.Connection):
         ("body_text", "TEXT DEFAULT ''"),
         ("image", "TEXT DEFAULT ''"),
         ("analysis", "TEXT DEFAULT ''"),
+        ("llm_formatted_at", "TEXT DEFAULT ''"),
     ]
     for col, typedef in migrations:
         if col not in cols:
@@ -287,6 +288,62 @@ def update_status(source_url: str, status: str):
     conn.execute("UPDATE items SET status = ? WHERE source_url = ?", (status, source_url))
     conn.commit()
     conn.close()
+
+
+OPS_FORMAT_TASKS = (
+    "logistics-daily",
+    "crossborder-platform",
+    "shipping-port",
+    "policy-official",
+    "global-news",
+)
+
+
+def list_unformatted_ops_items(date: str = "", limit: int = 80) -> list[dict]:
+    """当日行业/政策中尚未 DeepSeek 排版的条目（不含百科）。"""
+    day = (date or "").strip() or today_local()
+    start, end = local_date_bounds(day)
+    placeholders = ",".join("?" * len(OPS_FORMAT_TASKS))
+    conn = get_db()
+    rows = conn.execute(
+        f"""
+        SELECT * FROM items
+        WHERE status = 'published'
+          AND scraped_at >= ? AND scraped_at < ?
+          AND task_type IN ({placeholders})
+          AND (llm_formatted_at IS NULL OR llm_formatted_at = '')
+        ORDER BY ai_score DESC, scraped_at DESC
+        LIMIT ?
+        """,
+        [start, end, *OPS_FORMAT_TASKS, limit],
+    ).fetchall()
+    conn.close()
+    return [_row_to_dict(r) for r in rows]
+
+
+def update_item_llm_format(
+    source_url: str,
+    *,
+    title: str,
+    summary: str,
+    analysis: str,
+    formatted_at: str = "",
+) -> None:
+    """写入 DeepSeek 排版结果，并打标避免重复消耗 token。"""
+    stamp = formatted_at or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    conn = get_db()
+    try:
+        conn.execute(
+            """
+            UPDATE items
+            SET title = ?, summary = ?, analysis = ?, llm_formatted_at = ?
+            WHERE source_url = ?
+            """,
+            (title, summary, analysis, stamp, source_url),
+        )
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def publish_all_today():

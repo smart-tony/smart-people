@@ -4,7 +4,7 @@
 ================================
 历史采集 Worker，串行抓取行业/政策来源，存入 data/logistics_cache.json。
 当前 Docker 部署默认使用 server.py 内置自动刷新，不再启动本脚本的 --loop 模式。
-默认刷新窗口为 06:00-18:00，每 6 小时一次。
+默认与 server.py 一致：北京时间 08:30 / 10:00 / 14:00 固定三档。
 
 用法:
   python cron_scraper.py          # 手动抓一次

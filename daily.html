@@ -266,7 +266,7 @@ function normalizeOps(item,idx){
     source:cleanSource(item.source_name||item.source_id||item.source||'跨境情报源'),
     url:item.source_url||item.url||'#',
     summary:item.summary||item.ai_summary||'',
-    analysis:section==='wiki'?(item.analysis||item.ai_analysis||''):'',
+    analysis:item.analysis||item.ai_analysis||'',
     score:section==='wiki'?0:(item.score||item.ai_score||0),
     tags:[item.label||item._task_label||task].concat(item.tags||item.ai_tags||[]).filter(Boolean),
     rawTask:task
@@ -364,6 +364,8 @@ async function fetchJson(url){
 }
 async function loadMorningNews(refresh){
   document.getElementById('content').innerHTML='<div class="loading"><div class="spinner"></div>正在加载晨间星闻…</div>';
+  featuredPollTries=0;
+  if(featuredPollTimer){clearTimeout(featuredPollTimer);featuredPollTimer=null;}
   try{
     const qs=refresh?'?refresh=true':'';
     const [featured,ai,logistics]=await Promise.all([
@@ -381,9 +383,32 @@ async function loadMorningNews(refresh){
     try{time=new Date(updated).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}catch(e){}
     document.getElementById('updatedAt').textContent=`${todayText()} · ${time} 更新`;
     render();
+    if(!featured.finalized && (featured.items||[]).length){
+      scheduleFeaturedPoll();
+    }
   }catch(e){
     document.getElementById('content').innerHTML='<div class="error">加载失败：'+esc(e.message)+'</div>';
   }
+}
+let featuredPollTimer=null;
+let featuredPollTries=0;
+function scheduleFeaturedPoll(){
+  if(featuredPollTimer)clearTimeout(featuredPollTimer);
+  if(featuredPollTries>=6)return;
+  featuredPollTries+=1;
+  featuredPollTimer=setTimeout(async()=>{
+    try{
+      const featured=await fetchJson('/api/briefing/featured');
+      if(featured.finalized&&(featured.items||[]).length){
+        featuredItems=(featured.items||[]).map(normalizeFeatured);
+        featuredMeta={finalized:true,source:featured.source||'auto'};
+        featuredPollTries=0;
+        render();
+        return;
+      }
+      scheduleFeaturedPoll();
+    }catch(e){}
+  },8000);
 }
 function openFeaturedItem(el){
   document.getElementById('po').classList.add('open');
@@ -416,10 +441,10 @@ function openItem(el){
   const isWiki=(el.dataset.section||'')==='百运百科';
   const blocks=[];
   if(analysis){
-    blocks.push(`<div class="panel-block"><div class="panel-block-title">${isWiki?'原文重点总结':'业务解读'}</div><div class="panel-block-body strong">${esc(analysis)}</div></div>`);
+    blocks.push(`<div class="panel-block"><div class="panel-block-title">${isWiki?'原文重点总结':'有什么影响'}</div><div class="panel-block-body strong">${esc(analysis)}</div></div>`);
   }
   if(body){
-    blocks.push(`<div class="panel-block"><div class="panel-block-title">${isWiki?'原文摘要':'内容摘要'}</div><div class="panel-block-body">${esc(body)}</div></div>`);
+    blocks.push(`<div class="panel-block"><div class="panel-block-title">${isWiki?'原文摘要':'发生了什么'}</div><div class="panel-block-body">${esc(body)}</div></div>`);
   }
   document.getElementById('pd').innerHTML=blocks.join('')||'<div class="panel-block-body">暂无可展示摘要。</div>';
   const url=el.dataset.url||'#';

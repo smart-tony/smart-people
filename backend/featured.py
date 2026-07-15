@@ -4,13 +4,18 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
 from db import get_today_items
 from settings import get_data_dir, load_config, load_llm_config, today_local
+
+_log = logging.getLogger("featured")
+_featured_lock = threading.Lock()
 
 ROOT = Path(__file__).resolve().parent.parent
 FEATURED_TASKS = {
@@ -316,6 +321,12 @@ def _body_excerpt(item: dict, max_chars: int = 1800) -> str:
     body = str(item.get("body_text") or "").strip()
     summary = str(item.get("summary") or item.get("ai_summary") or "").strip()
     text = body or summary
+    try:
+        from routes.scrape import strip_reading_meta
+
+        text = strip_reading_meta(text)
+    except Exception:
+        pass
     text = re.sub(r"\s+", " ", text).strip()
     if len(text) <= max_chars:
         return text
@@ -349,14 +360,15 @@ def format_featured_item_with_llm(item: dict) -> dict:
 
     system_prompt = (
         "你是百运网晨间精选编辑，面向跨境物流销售与客服。"
-        "只基于原文，不编造。输出严格 JSON，不要 markdown。"
+        "只基于原文提炼核心事实，不编造、不营销话术。"
+        "文案要整洁、短句、可扫读。输出严格 JSON，不要 markdown。"
     )
     user_prompt = (
         "请把下面情报整理成晨间精选卡片，输出 JSON：\n"
         "{\n"
-        '  "title": "20-36字，必须有主语",\n'
-        '  "what_happened": "1-2句，发生了什么",\n'
-        '  "impact": "1-2句，对出货、清关、运价、时效或客户沟通的影响；不确定写需人工确认",\n'
+        '  "title": "18-32字，有主语，去掉感叹号堆砌与「注意/分享至」等噪音",\n'
+        '  "what_happened": "1-2句核心事实：谁/哪条航线或政策/发生了什么变化",\n'
+        '  "impact": "1-2句业务影响：出货、清关、运价、舱位、时效或客户沟通；不确定写「需结合原文人工确认」",\n'
         '  "theme": "清关合规|海关政策|关税贸易|运价舱位|港口突发|平台物流|出货风险"\n'
         "}\n\n"
         f"来源：{source_name}\n"
@@ -420,7 +432,12 @@ def _fallback_featured_item(item: dict, llm_error: str = "") -> dict:
     }
 
 
-def finalize_featured(source_urls: list[str], date: str | None = None, use_llm: bool = True) -> dict:
+def finalize_featured(
+    source_urls: list[str],
+    date: str | None = None,
+    use_llm: bool = True,
+    source: str = "manual",
+) -> dict:
     weights = load_featured_weights()
     max_items = int(weights.get("max_items") or 5)
     platform_max = int(weights.get("platform_logistics_max") or 1)
@@ -432,39 +449,95 @@ def finalize_featured(source_urls: list[str], date: str | None = None, use_llm: 
             urls.append(u)
     urls = urls[:max_items]
 
-    lookup = _lookup_today_items_by_urls(urls, date=day)
-    items: list[dict] = []
-    missing: list[str] = []
-    platform_count = 0
-    for url in urls:
-        raw = lookup.get(url)
-        if not raw:
-            missing.append(url)
-            continue
-        if not _passes_hard_filters(raw, weights):
-            missing.append(url)
-            continue
-        scored = score_candidate(raw, weights)
-        if scored.get("theme") == "平台物流":
-            if platform_count >= platform_max:
+    with _featured_lock:
+        lookup = _lookup_today_items_by_urls(urls, date=day)
+        items: list[dict] = []
+        missing: list[str] = []
+        platform_count = 0
+        for url in urls:
+            raw = lookup.get(url)
+            if not raw:
                 missing.append(url)
                 continue
-            platform_count += 1
-        if use_llm:
-            items.append(format_featured_item_with_llm(scored))
-        else:
-            items.append(_fallback_featured_item(scored))
+            if not _passes_hard_filters(raw, weights):
+                missing.append(url)
+                continue
+            scored = score_candidate(raw, weights)
+            if scored.get("theme") == "平台物流":
+                if platform_count >= platform_max:
+                    missing.append(url)
+                    continue
+                platform_count += 1
+            if use_llm:
+                items.append(format_featured_item_with_llm(scored))
+            else:
+                items.append(_fallback_featured_item(scored))
 
-    payload = {
-        "date": day,
-        "finalized": True,
-        "finalized_at": datetime.now(timezone.utc).isoformat(),
-        "source": "manual",
-        "items": items,
-        "missing_urls": missing,
-    }
-    save_featured_store(payload, date=day)
-    return payload
+        payload = {
+            "date": day,
+            "finalized": True,
+            "finalized_at": datetime.now(timezone.utc).isoformat(),
+            "source": source if source in ("manual", "auto") else "manual",
+            "items": items,
+            "missing_urls": missing,
+        }
+        save_featured_store(payload, date=day)
+        return payload
+
+
+def is_manual_featured(date: str | None = None) -> bool:
+    store = load_featured_store(date)
+    return bool(
+        store
+        and store.get("finalized")
+        and store.get("source") == "manual"
+        and store.get("items")
+    )
+
+
+def auto_format_featured(date: str | None = None, *, force: bool = False) -> dict:
+    """规则打分 Top5 后自动过 DeepSeek 排版。人工定稿优先，不被自动覆盖。"""
+    day = date or today_local()
+    store = load_featured_store(day)
+    if not force and is_manual_featured(day):
+        _log.info("今日精选已人工定稿，跳过自动排版 date=%s", day)
+        return {
+            **store,
+            "skipped": True,
+            "skip_reason": "manual_finalized",
+        }
+
+    max_items = int(load_featured_weights().get("max_items") or 5)
+    candidates = build_featured_candidates(date=day, limit=max_items)
+    urls = [
+        str(row.get("source_url") or "").strip()
+        for row in candidates
+        if str(row.get("source_url") or "").strip()
+    ]
+    if not urls:
+        _log.warning("自动精选无候选 date=%s", day)
+        if store and store.get("items"):
+            return {**store, "skipped": True, "skip_reason": "no_candidates"}
+        empty = {
+            "date": day,
+            "finalized": False,
+            "source": "auto",
+            "items": [],
+            "missing_urls": [],
+        }
+        save_featured_store(empty, date=day)
+        return empty
+
+    _log.info("自动精选排版开始 date=%s urls=%d", day, len(urls))
+    result = finalize_featured(urls, date=day, use_llm=True, source="auto")
+    llm_ok = sum(1 for item in (result.get("items") or []) if item.get("llm_ok"))
+    _log.info(
+        "自动精选排版完成 date=%s items=%d llm_ok=%d",
+        day,
+        len(result.get("items") or []),
+        llm_ok,
+    )
+    return result
 
 
 def get_featured_response(date: str | None = None) -> dict:
@@ -489,4 +562,5 @@ def get_featured_response(date: str | None = None) -> dict:
         "finalized": False,
         "source": "rules",
         "updated_at": datetime.now(timezone.utc).isoformat(),
+        "needs_auto_format": True,
     }

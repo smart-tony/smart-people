@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -244,6 +245,21 @@ def allow_page_stale_refresh(now: datetime | None = None) -> bool:
     start = now.replace(hour=first_h, minute=first_m, second=0, microsecond=0)
     end = now.replace(hour=last_h, minute=last_m, second=0, microsecond=0) + timedelta(hours=1)
     return start <= now <= end
+
+
+_QUERY_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def resolve_query_date(date: str | None = "", default: str | None = None) -> str:
+    """校验并返回 YYYY-MM-DD 查询日期；无效或空则回退 default 或 today_local()。"""
+    day = (date or "").strip()
+    if day and _QUERY_DATE_RE.fullmatch(day):
+        try:
+            datetime.strptime(day, "%Y-%m-%d")
+            return day
+        except ValueError:
+            pass
+    return default or today_local()
 
 
 def today_local() -> str:

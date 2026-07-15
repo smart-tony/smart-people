@@ -131,6 +131,79 @@ class FeaturedScoringTest(unittest.TestCase):
         self.assertFalse(manual["llm_ok"])
         self.assertEqual(manual["impact"], "影响需结合原文人工确认。")
 
+    def test_auto_format_skips_manual_finalized(self):
+        import featured
+
+        day = "2099-02-02"
+        store = {
+            "date": day,
+            "finalized": True,
+            "source": "manual",
+            "items": [{"title": "人工定稿", "source_url": "https://example.com/a"}],
+        }
+        orig_load = featured.load_featured_store
+        orig_build = featured.build_featured_candidates
+        orig_finalize = featured.finalize_featured
+        featured.load_featured_store = lambda date=None: store
+        featured.build_featured_candidates = lambda date=None, limit=None: (_ for _ in ()).throw(
+            AssertionError("should not build when manual")
+        )
+        featured.finalize_featured = lambda *a, **k: (_ for _ in ()).throw(
+            AssertionError("should not finalize when manual")
+        )
+        try:
+            result = featured.auto_format_featured(day)
+        finally:
+            featured.load_featured_store = orig_load
+            featured.build_featured_candidates = orig_build
+            featured.finalize_featured = orig_finalize
+        self.assertTrue(result.get("skipped"))
+        self.assertEqual(result.get("skip_reason"), "manual_finalized")
+
+    def test_auto_format_calls_finalize_with_source_auto(self):
+        import featured
+
+        day = "2099-02-03"
+        captured = {}
+
+        def fake_build(date=None, limit=None):
+            return [
+                {"source_url": "https://example.com/1", "title": "港口停航"},
+                {"source_url": "https://example.com/2", "title": "运价上涨"},
+            ]
+
+        def fake_finalize(urls, date=None, use_llm=True, source="manual"):
+            captured["urls"] = urls
+            captured["date"] = date
+            captured["use_llm"] = use_llm
+            captured["source"] = source
+            return {
+                "date": date,
+                "finalized": True,
+                "source": source,
+                "items": [{"title": "x", "llm_ok": True}],
+                "missing_urls": [],
+            }
+
+        orig_load = featured.load_featured_store
+        orig_build = featured.build_featured_candidates
+        orig_finalize = featured.finalize_featured
+        featured.load_featured_store = lambda date=None: None
+        featured.build_featured_candidates = fake_build
+        featured.finalize_featured = fake_finalize
+        try:
+            result = featured.auto_format_featured(day)
+        finally:
+            featured.load_featured_store = orig_load
+            featured.build_featured_candidates = orig_build
+            featured.finalize_featured = orig_finalize
+
+        self.assertEqual(captured["source"], "auto")
+        self.assertTrue(captured["use_llm"])
+        self.assertEqual(captured["date"], day)
+        self.assertEqual(len(captured["urls"]), 2)
+        self.assertEqual(result["source"], "auto")
+
     def test_finalize_featured_marks_missing_and_skips_excluded(self):
         import featured
 
