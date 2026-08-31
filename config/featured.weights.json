@@ -1,6 +1,8 @@
 {
   "max_items": 5,
+  "push_max_items": 8,
   "max_candidates": 15,
+  "screen_shortlist": 20,
   "min_theme_score": 40,
   "themes": [
     {
@@ -105,5 +107,59 @@
     "shipping-port": 10,
     "logistics-daily": 8
   },
-  "platform_logistics_max": 1
+  "platform_logistics_max": 1,
+  "theme_max": {
+    "港口突发": 2,
+    "运价舱位": 2,
+    "清关合规": 2,
+    "海关政策": 2,
+    "关税贸易": 2,
+    "出货风险": 2,
+    "平台物流": 1
+  },
+  "event_clusters": [
+    {
+      "id": "red_sea_hormuz",
+      "max": 2,
+      "keywords": [
+        "霍尔木兹", "红海", "胡塞", "曼德海峡", "苏伊士",
+        "伊朗", "以色列", "也门", "Hormuz", "Red Sea", "Houthi"
+      ]
+    },
+    {
+      "id": "panama_canal",
+      "max": 2,
+      "keywords": ["巴拿马运河", "Panama Canal"]
+    },
+    {
+      "id": "ebay_speedpak_tariff",
+      "max": 1,
+      "keywords": ["SpeedPAK", "SpeedPak", "ebay关税", "eBay关税"]
+    },
+    {
+      "id": "section_301_china",
+      "max": 1,
+      "keywords": ["301关税", "Section 301", "对华加征", "USTR"]
+    },
+    {
+      "id": "shanghai_fireworks_case",
+      "max": 1,
+      "keywords": ["烟花爆竹", "伪瞒报", "瞒报", "3851万"]
+    }
+  ],
+  "title_near_dup_ratio": 0.68,
+  "llm_dedupe_enabled": true,
+  "llm_dedupe_mode": "batch",
+  "llm_dedupe_max_items": 16,
+  "llm_dedupe_on_failure": "keep",
+  "cluster_prefer_themes": [
+    "运价舱位",
+    "清关合规",
+    "关税贸易",
+    "港口突发",
+    "出货风险",
+    "海关政策",
+    "平台物流"
+  ],
+  "diversity_relax_once": true
 }

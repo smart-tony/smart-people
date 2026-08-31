@@ -14,6 +14,10 @@ from urllib.parse import urlparse
 BACKEND_DIR = Path(__file__).resolve().parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
+# scripts/ 里有 daily_smoke / smoke_checks / notifiers，早报推送循环要用
+_SCRIPTS_DIR = BACKEND_DIR.parent / "scripts"
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
 
 from fastapi import FastAPI
 from fastapi import Depends
@@ -25,17 +29,45 @@ from routes.llm import router as llm_router
 from routes.scrape import router as scrape_router
 from routes.briefing import router as briefing_router
 from routes.admin import router as admin_router
+from routes.track import router as track_router
 from settings import get_cors_origins, load_llm_config, require_auth, today_local
-from settings import get_app_tz, seconds_until_next_refresh
+from settings import (
+    get_app_tz,
+    seconds_until_next_refresh,
+    seconds_until_next_daily_smoke_push,
+    should_catch_up_daily_smoke_push,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_DIR = ROOT / "config"
 STATIC_DIR = ROOT / "static"
+CUSTOMER_BI_WEB = ROOT / "customer_bi" / "web"
 
 app = FastAPI(title="晨间星闻", version="1.0")
 
 if STATIC_DIR.is_dir():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+@app.get("/customer-bi")
+def customer_bi_redirect():
+    """公网走 8010/域名时补尾斜杠，保证相对路径 data/customers.json 可解析。"""
+    return RedirectResponse(url="/customer-bi/", status_code=302)
+
+
+@app.get("/customer-bi/")
+@app.get("/customer-bi/index.html")
+def serve_customer_bi_index():
+    """首屏 HTML 禁用缓存，避免旧版坏脚本被 304 卡住。"""
+    index = CUSTOMER_BI_WEB / "index.html"
+    if not index.is_file():
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="customer bi not built")
+    return FileResponse(
+        index,
+        media_type="text/html; charset=utf-8",
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+    )
 
 app.add_middleware(
     CORSMiddleware,
@@ -48,6 +80,7 @@ app.include_router(llm_router)
 app.include_router(scrape_router)
 app.include_router(briefing_router)
 app.include_router(admin_router)
+app.include_router(track_router)
 
 
 def _env_int(name: str, default: int) -> int:
@@ -82,6 +115,78 @@ async def _startup():
 
     asyncio.ensure_future(_warm())
     asyncio.ensure_future(_auto_refresh_loop())
+    asyncio.ensure_future(_daily_smoke_push_loop())
+
+
+async def _daily_smoke_push_loop():
+    """每天固定时刻推企微日报（默认北京时间 08:30）。
+
+    宽限期补推：若服务在 08:30 前后重启，启动 sleep 后已过点但仍在
+    SMOKE_DAILY_PUSH_GRACE_SECONDS（默认 15 分钟）内，仍补推当日早报；
+    超过宽限期则等明天，避免下午重启误推「早报」。
+
+    只有精选已定稿且推送成功才标记当天已推；未定稿/失败时短睡重试。
+    """
+    import asyncio
+    import logging
+    from fastapi.concurrency import run_in_threadpool
+    from daily_smoke import run_daily_content_push, run_daily_admin_push
+
+    log = logging.getLogger("smoke.daily")
+    await asyncio.sleep(90)  # 避开启动预热
+    last_pushed_day = ""
+
+    # 推送通道：admin=运小星全员分片（正文+带图卡片）；webhook=群机器人 markdown
+    push_channel = (os.getenv("DAILY_PUSH_CHANNEL") or "admin").strip().lower()
+    admin_scope = (os.getenv("PUBLISH_DAILY_SCOPE") or "all").strip().lower()
+    keep_webhook = (os.getenv("PUBLISH_KEEP_WEBHOOK") or "").strip().lower() in ("1", "true", "yes")
+
+    while True:
+        now_local = datetime.now(AUTO_REFRESH_TZ)
+        today = now_local.strftime("%Y-%m-%d")
+        if should_catch_up_daily_smoke_push(now_local, last_pushed_day=last_pushed_day):
+            try:
+                log.info("固定早报触发 day=%s now=%s channel=%s scope=%s", today, now_local.strftime("%H:%M:%S"), push_channel, admin_scope)
+                port = (os.getenv("PORT") or "8000").strip() or "8000"
+                base = f"http://127.0.0.1:{port}"
+                daily_url = (os.getenv("PUBLISH_DAILY_URL") or os.getenv("SMOKE_DAILY_URL") or "").strip()
+
+                if push_channel == "admin":
+                    summary = await run_in_threadpool(
+                        run_daily_admin_push, base_url=base, daily_url=daily_url, scope=admin_scope, confirm_prod=True
+                    )
+                    # 可选：同时保留群机器人
+                    if keep_webhook and summary.get("pushed"):
+                        try:
+                            await run_in_threadpool(
+                                run_daily_content_push, base_url=base, daily_url=daily_url, push=True
+                            )
+                        except Exception as e2:
+                            log.warning("群机器人补推失败: %s", e2)
+                else:
+                    summary = await run_in_threadpool(
+                        run_daily_content_push, base_url=base, daily_url=daily_url, push=True
+                    )
+
+                if summary.get("pushed"):
+                    last_pushed_day = today
+                    log.info("固定早报推送成功 day=%s channel=%s", today, push_channel)
+                else:
+                    log.info("固定早报暂不推（未就绪/失败）day=%s reason=%s", today, summary.get("error", ""))
+                    await asyncio.sleep(15)
+                    continue
+            except Exception as exc:
+                log.warning("固定早报调度失败: %s", exc)
+                await asyncio.sleep(15)
+                continue
+
+        wait_sec = seconds_until_next_daily_smoke_push()
+        while wait_sec > 90:
+            await asyncio.sleep(min(wait_sec - 30, 3600))
+            wait_sec = seconds_until_next_daily_smoke_push()
+
+        if wait_sec > 0:
+            await asyncio.sleep(wait_sec)
 
 
 async def _auto_refresh_loop():
@@ -230,10 +335,13 @@ def serve_logo():
     return FileResponse(STATIC_DIR / "logo.png")
 
 
+_NOCACHE = {"Cache-Control": "no-store, no-cache, must-revalidate"}
+
+
 @app.get("/")
 @app.get("/daily")
 def serve_daily():
-    return FileResponse(ROOT / "daily.html")
+    return FileResponse(ROOT / "daily.html", headers=_NOCACHE)
 
 @app.get("/briefing")
 def serve_briefing():
@@ -241,11 +349,25 @@ def serve_briefing():
 
 @app.get("/all")
 def serve_all():
-    return FileResponse(ROOT / "all.html")
+    return FileResponse(ROOT / "all.html", headers=_NOCACHE)
 
 @app.get("/admin")
 def serve_admin(_user: str | None = Depends(require_auth)):
-    return FileResponse(ROOT / "admin.html")
+    return FileResponse(ROOT / "admin.html", headers=_NOCACHE)
+
+@app.get("/analytics")
+def serve_analytics(_user: str | None = Depends(require_auth)):
+    return FileResponse(ROOT / "analytics.html", headers=_NOCACHE)
+
+
+# 仅挂 data/；index 由上方 FileResponse 提供（no-store），避免旧坏脚本被缓存。
+_customer_bi_data = CUSTOMER_BI_WEB / "data"
+if _customer_bi_data.is_dir():
+    app.mount(
+        "/customer-bi/data",
+        StaticFiles(directory=str(_customer_bi_data)),
+        name="customer_bi_data",
+    )
 
 
 if __name__ == "__main__":

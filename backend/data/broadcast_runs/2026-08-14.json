@@ -1,0 +1,140 @@
+{
+  "date": "2026-08-14",
+  "status": "completed",
+  "slices": [
+    {
+      "chunk": 0,
+      "n": 80,
+      "text": {
+        "label": "text_0",
+        "batch_id": "9124974c5c4d476fad1f8c2f01fda245",
+        "total": 80,
+        "n": 80,
+        "status": "partial_failed",
+        "success": 71,
+        "fail": 9
+      },
+      "card": {
+        "label": "card_0",
+        "batch_id": "d3dcff2b66ba44bf9c5e16ca52d9275e",
+        "total": 80,
+        "n": 80,
+        "status": "partial_failed",
+        "success": 71,
+        "fail": 9
+      }
+    },
+    {
+      "chunk": 1,
+      "n": 80,
+      "text": {
+        "label": "text_1",
+        "batch_id": "aabd833d66a34d74ab0d66391c9fbfd1",
+        "total": 80,
+        "n": 80,
+        "status": "partial_failed",
+        "success": 69,
+        "fail": 11
+      },
+      "card": {
+        "label": "card_1",
+        "batch_id": "ae3a427fe5064426b617b11110d3350e",
+        "total": 80,
+        "n": 80,
+        "status": "partial_failed",
+        "success": 69,
+        "fail": 11
+      }
+    },
+    {
+      "chunk": 2,
+      "n": 80,
+      "text": {
+        "label": "text_2",
+        "batch_id": "1ba993c6805e416f8b8788195d313696",
+        "total": 80,
+        "n": 80,
+        "status": "partial_failed",
+        "success": 72,
+        "fail": 8
+      },
+      "card": {
+        "label": "card_2",
+        "batch_id": "3b5a364b838b4e1588447300dc8cc9d0",
+        "total": 80,
+        "n": 80,
+        "status": "partial_failed",
+        "success": 72,
+        "fail": 8
+      }
+    },
+    {
+      "chunk": 3,
+      "n": 80,
+      "text": {
+        "label": "text_3",
+        "batch_id": "613a55eb86be430ea6ef715e813902f7",
+        "total": 80,
+        "n": 80,
+        "status": "partial_failed",
+        "success": 67,
+        "fail": 13
+      },
+      "card": {
+        "label": "card_3",
+        "batch_id": "4132b8ba143241cabffe74617fbfd1c2",
+        "total": 80,
+        "n": 80,
+        "status": "partial_failed",
+        "success": 67,
+        "fail": 13
+      }
+    },
+    {
+      "chunk": 4,
+      "n": 80,
+      "text": {
+        "label": "text_4",
+        "batch_id": "653d1e94e1054a64886bd38908c04be8",
+        "total": 80,
+        "n": 80,
+        "status": "partial_failed",
+        "success": 71,
+        "fail": 9
+      },
+      "card": {
+        "label": "card_4",
+        "batch_id": "55ac69ac405645f384ec0ca13fa32511",
+        "total": 80,
+        "n": 80,
+        "status": "partial_failed",
+        "success": 71,
+        "fail": 9
+      }
+    },
+    {
+      "chunk": 5,
+      "n": 49,
+      "text": {
+        "label": "text_5",
+        "batch_id": "f9a97190523d4ef588eb03ed9234109d",
+        "total": 49,
+        "n": 49,
+        "status": "partial_failed",
+        "success": 40,
+        "fail": 9
+      },
+      "card": {
+        "label": "card_5",
+        "batch_id": "27db00e5bbbd4105a4411aa5445fcbf8",
+        "total": 49,
+        "n": 49,
+        "status": "partial_failed",
+        "success": 40,
+        "fail": 9
+      }
+    }
+  ],
+  "abort": false,
+  "scope": "all_chunked"
+}

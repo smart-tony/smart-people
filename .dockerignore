@@ -27,5 +27,5 @@ docs/
 README.md
 DEPLOY.md
 
-# 测试数据
-output/
+# 测试数据（仅根目录 output，勿忽略 customer_bi/output 匿名看板）
+/output/

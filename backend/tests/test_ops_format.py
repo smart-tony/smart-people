@@ -5,6 +5,8 @@ from pathlib import Path
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _test_bootstrap  # noqa: F401,E402  重定向 weeks.db/hot.db 到临时库
 
 
 class OpsFormatTest(unittest.TestCase):

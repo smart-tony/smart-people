@@ -22,7 +22,10 @@ from pydantic import BaseModel, Field
 from featured import (
     auto_format_featured,
     build_featured_candidates,
+    build_featured_pool,
+    build_featured_pool_from_items,
     finalize_featured,
+    get_featured_push_top,
     get_featured_response,
     is_manual_featured,
     load_featured_store,
@@ -38,6 +41,8 @@ _cache_logistics: dict | None = None
 _cache_time_ai: float = 0
 _cache_time_logistics: float = 0
 _CACHE_TTL = 300  # 5 分钟内存缓存，超时自动拉取最新
+_cache_featured_candidates: dict[str, tuple[float, list]] = {}
+_FEATURED_CANDIDATES_TTL = 120  # 候选 LLM 审核结果短缓存，避免管理端反复打开卡十几秒
 _CACHE_FILE_KEEP_DAYS = 7  # 磁盘日期快照保留 7 天，更早的自动清理
 _logistics_refresh_task: asyncio.Task | None = None
 _featured_auto_task: asyncio.Task | None = None
@@ -752,8 +757,32 @@ async def _apply_policy_display_translations(response: dict) -> dict:
     return await run_in_threadpool(_apply_policy_display_translations_sync, response)
 
 
+def _slim_logistics_for_client(response: dict) -> dict:
+    """列表接口不回传正文，避免 70+ 条把响应撑到数百 KB、页面变慢。
+
+    daily 卡片/侧栏只用 title/summary/analysis；正文保留在 DB，抓取链路不受影响。
+    """
+    items = response.get("items") or []
+    if not items:
+        return response
+    slim_items = []
+    for raw in items:
+        if not isinstance(raw, dict):
+            slim_items.append(raw)
+            continue
+        item = {k: v for k, v in raw.items() if k != "body_text"}
+        # analysis 过长时截断，减轻 data-* 属性与 JSON 体积
+        for key in ("analysis", "ai_analysis"):
+            text = str(item.get(key) or "")
+            if len(text) > 500:
+                item[key] = text[:500].rstrip() + "…"
+        slim_items.append(item)
+    return {**response, "items": slim_items, "total": len(slim_items)}
+
+
 async def _finalize_logistics_response(response: dict, remember: bool = False) -> dict:
     response = await _apply_policy_display_translations(response)
+    response = _slim_logistics_for_client(response)
     if remember:
         return _remember_logistics_response(response)
     return response
@@ -802,13 +831,35 @@ def _logistics_cache_paths() -> list[Path]:
     return [data_dir / "logistics_cache.json" for data_dir in _logistics_data_dirs()]
 
 
+def _normalize_logistics_title_key(title: str) -> str:
+    """标题去重键：去空白/标点，避免同源站拆成多 URL 的同题连发。"""
+    text = re.sub(r"\s+", "", title or "")
+    text = re.sub(r"[^\w\u4e00-\u9fff]+", "", text, flags=re.UNICODE)
+    return text.casefold()
+
+
+def _is_waf_challenge_text(text: str) -> bool:
+    """安全狗 / WAF 验证页文案，不能当资讯摘要展示。"""
+    return bool(
+        re.search(
+            r"安全狗|safedog|防护验证|网站访问认证|服务器安全狗|访问认证[，,]?点击链接",
+            text or "",
+            re.I,
+        )
+    )
+
+
 def _normalize_logistics_payload(
     payload: dict,
     default_task: str = "",
     default_label: str = "",
 ) -> dict:
     """统一实时抓取和 cron 缓存的字段，前端只读这一种结构。"""
+    from routes.scrape import normalize_url as _normalize_url
+
     items = []
+    seen_urls: set[str] = set()
+    seen_titles: set[str] = set()
     for raw in payload.get("items") or []:
         if not isinstance(raw, dict):
             continue
@@ -834,11 +885,25 @@ def _normalize_logistics_payload(
         title = _clean_feed_title(raw.get("title", ""))
         if not title or source_url == "#" or not _is_useful_feed_item(title, source_url):
             continue
+        # 跨模块按 URL 去重：同一篇文章只保留首次出现的模块归属，
+        # 避免 AMZ123 政策/平台并行抓取后同 URL 重复展示或 task 竞态
+        dedup_key = _normalize_url(source_url)
+        if dedup_key in seen_urls:
+            continue
+        seen_urls.add(dedup_key)
+        # 同源站常见「同标题不同 news id」连发，按标题再去一刀
+        title_key = _normalize_logistics_title_key(title)
+        if title_key and title_key in seen_titles:
+            continue
+        if title_key:
+            seen_titles.add(title_key)
         summary = _clean_common_summary(summary, title)
         if len(summary) < 30 and raw_body_text:
             summary = _clean_common_summary(raw_body_text, title)
-        # 过滤无实质内容的条目（导航页、空内容等）
+        # 过滤无实质内容的条目（导航页、空内容、WAF 验证页等）
         if not summary or len(summary) < 30:
+            continue
+        if _is_waf_challenge_text(summary):
             continue
 
         # 清理摘要中的网页噪音
@@ -1142,14 +1207,23 @@ async def _bg_enrich_ai_images(items: list[dict]):
         pass
 
 
-async def _scrape_logistics() -> dict:
+async def _scrape_logistics(
+    *,
+    force_refresh: bool = True,
+    per_source_timeout: int | None = None,
+    max_retries: int | None = None,
+) -> dict:
     """直接调用抓取管道（不经 HTTP 自调用），聚合所有物流任务类型。
     每个源独立超时 + 重试，单个源失败不影响其他源。
+
+    force_refresh=False 时复用正文缓存，适合页面触发的 live_refresh（更快）。
     """
     from routes.scrape import FetchRequest, fetch_pipeline  # noqa: E402
 
-    _TIMEOUT_PER_SOURCE = 45  # 单个源最多等待 45 秒
-    _MAX_RETRIES = 2  # 失败最多重试 1 次（共 2 次尝试）
+    # 6 路并行抓取时单源 45s 易集体超时；默认 90s，可用环境变量覆盖
+    default_timeout = max(45, int(os.getenv("LOGISTICS_SOURCE_TIMEOUT_SECONDS", "90") or "90"))
+    _TIMEOUT_PER_SOURCE = max(30, int(per_source_timeout or default_timeout))
+    _MAX_RETRIES = max(1, int(max_retries if max_retries is not None else 2))
 
     all_items = []
     all_errors = []
@@ -1162,7 +1236,7 @@ async def _scrape_logistics() -> dict:
                 req = FetchRequest(
                     task_type=task_type,
                     limit=12,
-                    force_refresh=True,
+                    force_refresh=force_refresh,
                     recency_days=5,
                     analyze_with_llm=False,
                     screen_with_llm=False,
@@ -1319,6 +1393,20 @@ def _maybe_schedule_stale_refresh(response: dict, query_date: str, today: str, r
         _schedule_logistics_refresh("stale_page_load")
 
 
+def _should_auto_format_featured_after_refresh(reason: str) -> bool:
+    """精选自动排版只跟「正式抓取」走，不跟浏览/过期补抓走。
+
+    允许：定时档位 auto_refresh_schedule:*、管理端全量抓取 admin_scrape_all。
+    拒绝：logistics_page_load / featured_page_load / stale_page_load / live_refresh 等。
+    """
+    text = (reason or "").strip()
+    if text.startswith("auto_refresh_schedule"):
+        return True
+    if text in {"admin_scrape_all", "admin_scrape"}:
+        return True
+    return False
+
+
 async def _finalize_and_return_logistics(
     response: dict,
     *,
@@ -1326,12 +1414,12 @@ async def _finalize_and_return_logistics(
     query_date: str = "",
     today: str = "",
     refresh: bool = False,
+    schedule_side_effects: bool = True,
 ) -> dict:
     finalized = await _finalize_logistics_response(response, remember=remember)
-    _maybe_schedule_stale_refresh(finalized, query_date, today, refresh)
-    # 今日有数据时后台补排版（已排版的跳过，不重复烧 token）
-    if query_date and today and query_date == today and (finalized.get("total") or 0) > 0:
-        _schedule_featured_auto_format(query_date, "logistics_page_load")
+    if schedule_side_effects:
+        # 浏览页最多触发过期补抓；精选 Top5 不再因打开页面而重算
+        _maybe_schedule_stale_refresh(finalized, query_date, today, refresh)
     return finalized
 
 
@@ -1438,22 +1526,29 @@ async def _refresh_logistics_background(reason: str = "") -> None:
         "reason": reason,
         "error": "",
     }
+    # 页面/手动 live_refresh：走缓存、短超时；定时档位仍强制拉新
+    is_live = (reason or "").startswith("live_refresh")
+    total_timeout = 150 if is_live else _LOGISTICS_REFRESH_TOTAL_TIMEOUT
     try:
         async with _lock_logistics:
             try:
                 scraped = await asyncio.wait_for(
-                    _scrape_logistics(),
-                    timeout=_LOGISTICS_REFRESH_TOTAL_TIMEOUT,
+                    _scrape_logistics(
+                        force_refresh=not is_live,
+                        per_source_timeout=45 if is_live else None,
+                        max_retries=1 if is_live else None,
+                    ),
+                    timeout=total_timeout,
                 )
             except asyncio.TimeoutError:
                 log.warning(
                     "后台刷新总超时 reason=%s timeout=%ss",
                     reason,
-                    _LOGISTICS_REFRESH_TOTAL_TIMEOUT,
+                    total_timeout,
                 )
                 _last_logistics_refresh.update({
                     "ok": False,
-                    "error": f"刷新总超时 {_LOGISTICS_REFRESH_TOTAL_TIMEOUT}s",
+                    "error": f"刷新总超时 {total_timeout}s",
                 })
                 return
             if not scraped.get("items"):
@@ -1514,7 +1609,7 @@ async def _refresh_logistics_background(reason: str = "") -> None:
             "duration_sec": round(time.time() - started, 2),
         })
         _logistics_refresh_started_at = 0
-    if featured_day:
+    if featured_day and _should_auto_format_featured_after_refresh(reason):
         _schedule_featured_auto_format(featured_day, reason or "logistics_refresh")
 
 
@@ -1646,13 +1741,13 @@ async def get_logistics_dates():
     return {"dates": sorted(dates, reverse=True)[:30]}
 
 
-@router.get("/logistics")
-async def get_logistics(date: str = "", refresh: bool = False):
-    """获取跨境行业与政策动态。
-
-    普通访问只读已有数据：内存 → SQLite → 文件快照；抓取和入库放后台，避免用户打开页面时等待。
-    refresh=True 才同步刷新。
-    """
+async def _load_logistics(
+    date: str = "",
+    refresh: bool = False,
+    *,
+    schedule_side_effects: bool = True,
+):
+    """内部读取 logistics。schedule_side_effects=False 时只读数据，不触发补抓/后台 LLM 排版。"""
     from db import get_published
 
     today = today_local()
@@ -1670,6 +1765,7 @@ async def get_logistics(date: str = "", refresh: bool = False):
             query_date=query_date,
             today=today,
             refresh=refresh,
+            schedule_side_effects=schedule_side_effects,
         )
 
     db_error = ""
@@ -1692,12 +1788,13 @@ async def get_logistics(date: str = "", refresh: bool = False):
                 query_date=query_date,
                 today=today,
                 refresh=refresh,
+                schedule_side_effects=schedule_side_effects,
             )
 
     if not refresh:
         fallback, source = _load_logistics_fallback(query_date)
         if fallback:
-            if query_date == today and allow_page_stale_refresh():
+            if schedule_side_effects and query_date == today and allow_page_stale_refresh():
                 _schedule_logistics_refresh("fallback-returned")
             return await _finalize_and_return_logistics(
                 _format_logistics_cache_response(fallback, query_date, source=source, error=db_error),
@@ -1705,14 +1802,17 @@ async def get_logistics(date: str = "", refresh: bool = False):
                 query_date=query_date,
                 today=today,
                 refresh=refresh,
+                schedule_side_effects=schedule_side_effects,
             )
-        if query_date == today and allow_page_stale_refresh():
+        if schedule_side_effects and query_date == today and allow_page_stale_refresh():
             _schedule_logistics_refresh("no-cache")
         return {
             "items": [],
             "total": 0,
             "date": query_date,
-            "refreshing": query_date == today and allow_page_stale_refresh(),
+            "refreshing": bool(
+                schedule_side_effects and query_date == today and allow_page_stale_refresh()
+            ),
             "error": db_error or f"暂无 {query_date} 的缓存数据，后台正在刷新",
         }
 
@@ -1724,44 +1824,63 @@ async def get_logistics(date: str = "", refresh: bool = False):
             )
         return {"items": [], "total": 0, "date": query_date, "error": f"暂无 {query_date} 的数据"}
 
-    async with _lock_logistics:
-        try:
-            scraped = await _scrape_logistics()
-            write_error = await _persist_logistics_payload(scraped)
-            db_items = await run_in_threadpool(get_published, date=query_date, limit=200)
-            db_items, fill_meta = await _supplement_db_items_by_task(db_items, query_date)
-            if db_items:
-                response = _format_logistics_response(db_items, query_date, from_db=True, error=write_error)
-                if fill_meta.get("added"):
-                    response["fallback_fill"] = fill_meta
-                    response["stale_mixed"] = True
-                _schedule_featured_auto_format(query_date, "live_refresh")
-                return await _finalize_logistics_response(response, remember=True)
-            if scraped.get("items"):
-                _schedule_featured_auto_format(query_date, "live_refresh")
-                return await _finalize_logistics_response(
-                    _format_logistics_cache_response(
-                        scraped,
-                        query_date,
-                        source="live_refresh",
-                        error=write_error,
-                    ),
-                    remember=True,
-                )
-        except Exception as exc:
-            fallback, source = _load_logistics_fallback(query_date)
-            if fallback:
-                return await _finalize_logistics_response(
-                    _format_logistics_cache_response(fallback, query_date, source=source, error=str(exc))
-                )
-            return {"items": [], "total": 0, "date": query_date, "error": str(exc)}
+    # refresh=True：后台抓取，立即返回当前库内/缓存数据。
+    # 旧实现会在请求里同步 _scrape_logistics()，源站慢时页面/管理端会一直转圈。
+    _schedule_logistics_refresh("live_refresh")
+    db_items, fill_meta = await _supplement_db_items_by_task(db_items, query_date)
+    if db_items:
+        response = _format_logistics_response(db_items, query_date, from_db=True, error=db_error)
+        if fill_meta.get("added"):
+            response["fallback_fill"] = fill_meta
+            response["stale_mixed"] = True
+        response["refreshing"] = True
+        return await _finalize_and_return_logistics(
+            response,
+            remember=True,
+            query_date=query_date,
+            today=today,
+            refresh=False,
+            schedule_side_effects=False,
+        )
 
     fallback, source = _load_logistics_fallback(query_date)
     if fallback:
-        return await _finalize_logistics_response(
-            _format_logistics_cache_response(fallback, query_date, source=source, error="刷新未返回有效条目")
+        resp = _format_logistics_cache_response(fallback, query_date, source=source, error=db_error)
+        resp["refreshing"] = True
+        return await _finalize_and_return_logistics(
+            resp,
+            remember=True,
+            query_date=query_date,
+            today=today,
+            refresh=False,
+            schedule_side_effects=False,
         )
-    return {"items": [], "total": 0, "date": query_date, "error": "刷新未返回有效条目"}
+    return {
+        "items": [],
+        "total": 0,
+        "date": query_date,
+        "refreshing": True,
+        "error": db_error or "暂无缓存，后台正在刷新",
+    }
+
+
+@router.get("/logistics")
+async def get_logistics(
+    date: str = "",
+    refresh: bool = False,
+    schedule_side_effects: bool = True,
+):
+    """获取跨境行业与政策动态。
+
+    普通访问只读已有数据：内存 → SQLite → 文件快照；抓取和入库放后台，避免用户打开页面时等待。
+    refresh=True 才同步刷新。
+    schedule_side_effects=False 时只读，不触发后台精选排版（巡检推送用）。
+    """
+    return await _load_logistics(
+        date=date,
+        refresh=refresh,
+        schedule_side_effects=schedule_side_effects,
+    )
 
 
 def _format_logistics_response(db_items: list[dict], date: str, from_db: bool = False, error: str = "") -> dict:
@@ -1806,28 +1925,61 @@ class FeaturedFinalizeRequest(BaseModel):
     source_urls: list[str] = Field(default_factory=list, description="定稿条目原文链接，最多 5 条")
     date: str = Field(default="", description="YYYY-MM-DD，默认今天")
     use_llm: bool = Field(default=True, description="定稿后是否统一过 LLM 生成发生了什么/影响")
+    bypass_filters: bool = Field(default=False, description="手动勾选模式：跳过硬过滤/主题分/平台数量限制")
+    force_llm: bool = Field(
+        default=False,
+        description="强制全部重新排版；默认 False 时未改动的 url 复用已定稿 LLM 结果",
+    )
+
+
+@router.get("/featured/dates")
+async def get_featured_dates(days: int = 3):
+    """列出最近 N 天「已定稿且有条目」的精选日期，供前端历史查看按钮使用。
+
+    默认 3 天（今天 + 前两天）；只读、不触发副作用。
+    """
+    from featured import list_recent_finalized_dates
+
+    n = max(1, min(int(days or 3), 30))
+    dates = await run_in_threadpool(list_recent_finalized_dates, n)
+    return {"dates": dates, "today": today_local()}
 
 
 @router.get("/featured")
-async def get_featured(date: str = ""):
-    """今日精选：已定稿/自动排版则返回成品；否则规则 Top5 占位并触发后台 DeepSeek 排版。"""
+async def get_featured(date: str = "", schedule_side_effects: bool = True):
+    """今日精选：已定稿/自动排版则返回成品；否则规则 Top5 占位。
+
+    浏览页面不再触发后台 DeepSeek 排版；精选仅在定时抓取（08:30/10:00/14:00）
+    或管理端全量抓取完成后重算。schedule_side_effects 保留兼容，但不再用于排版。
+    """
     query_date = resolve_query_date(date)
-    payload = await run_in_threadpool(get_featured_response, query_date)
-    if (
-        query_date == today_local()
-        and not payload.get("finalized")
-        and payload.get("needs_auto_format")
-        and payload.get("total", 0) > 0
-    ):
-        _schedule_featured_auto_format(query_date, "featured_page_load")
-    return payload
+    return await run_in_threadpool(get_featured_response, query_date)
+
+
+@router.get("/featured/push-top")
+async def featured_push_top(date: str = "", limit: int = 8):
+    """推送专用：读已定稿 store 的前 N 条（与网页同一套 LLM 排版，只读）。
+
+    要求当日已定稿；网页展示仍为 Top5，推送默认 Top8。
+    """
+    query_date = resolve_query_date(date)
+    n = max(1, min(int(limit or 8), 15))
+    return await run_in_threadpool(get_featured_push_top, query_date, n)
 
 
 @router.get("/featured/candidates")
 async def get_featured_candidates(date: str = "", _user: str | None = Depends(require_auth)):
     """今日精选候选池（加权排序，供管理端勾选）。"""
     query_date = resolve_query_date(date)
-    candidates = await run_in_threadpool(build_featured_candidates, query_date)
+    now = time.time()
+    cached = _cache_featured_candidates.get(query_date)
+    if cached and (now - cached[0]) < _FEATURED_CANDIDATES_TTL:
+        candidates = cached[1]
+        from_cache = True
+    else:
+        candidates = await run_in_threadpool(build_featured_candidates, query_date)
+        _cache_featured_candidates[query_date] = (now, candidates)
+        from_cache = False
     store = await run_in_threadpool(load_featured_store, query_date)
     selected_urls = []
     if store and store.get("items"):
@@ -1842,12 +1994,13 @@ async def get_featured_candidates(date: str = "", _user: str | None = Depends(re
         "total": len(candidates),
         "finalized": bool(store and store.get("finalized")),
         "selected_urls": selected_urls,
+        "cached": from_cache,
     }
 
 
 @router.post("/featured")
 async def post_featured(req: FeaturedFinalizeRequest, _user: str | None = Depends(require_auth)):
-    """定稿今日精选（≤5 条），并统一过 LLM 生成发生了什么/影响。"""
+    """定稿今日精选（≤5 条）。默认增量：未改 url 复用旧排版，仅新 url 过 LLM。"""
     if not req.source_urls:
         return {"ok": False, "error": "请至少选择 1 条候选"}
     query_date = resolve_query_date(req.date)
@@ -1856,28 +2009,75 @@ async def post_featured(req: FeaturedFinalizeRequest, _user: str | None = Depend
         req.source_urls,
         query_date,
         req.use_llm,
+        "manual",
+        req.bypass_filters,
+        req.force_llm,
     )
     return {
         "ok": True,
         "date": query_date,
         "total": len(payload.get("items") or []),
+        "selected_total": payload.get("selected_count", 0),
+        "push_total": len(payload.get("items") or []),
         "items": payload.get("items") or [],
         "missing_urls": payload.get("missing_urls") or [],
         "finalized": True,
+        "reused_count": payload.get("reused_count", 0),
+        "llm_fresh_count": payload.get("llm_fresh_count", 0),
+        "push_backfill_count": payload.get("push_backfill_count", 0),
+        "push_backfill_reused": payload.get("push_backfill_reused", 0),
+        "force_llm": bool(payload.get("force_llm")),
+    }
+
+
+@router.get("/featured/pool")
+async def get_featured_pool(date: str = "", _user: str | None = Depends(require_auth)):
+    """全量行业/政策勾选池：与 daily 行业动态+政策动态可见内容对齐。
+
+    优先走与 daily 相同的 logistics 管道（同一套食品/招聘/低价值政策/摘要过滤），
+    再去掉百科；不套精选硬过滤，不标记「被规则排除」。
+    只读：不触发后台补抓与精选/行业 LLM 排版。
+    """
+    query_date = resolve_query_date(date)
+    logistics = await _load_logistics(
+        date=query_date, refresh=False, schedule_side_effects=False
+    )
+    raw_items = logistics.get("items") or []
+    if raw_items:
+        pool = await run_in_threadpool(
+            build_featured_pool_from_items, raw_items, already_filtered=True
+        )
+    else:
+        # logistics 暂无数据时回退 DB 查询（仍走 daily 对齐过滤）
+        pool = await run_in_threadpool(build_featured_pool, query_date)
+    store = await run_in_threadpool(load_featured_store, query_date)
+    selected_urls = [
+        str(item.get("source_url") or "").strip()
+        for item in (store.get("items") or []) if item.get("source_url")
+    ] if store else []
+    return {
+        "date": query_date,
+        "items": pool,
+        "total": len(pool),
+        "finalized": bool(store and store.get("finalized")),
+        "selected_urls": selected_urls,
+        "aligned_with": "daily_industry_policy",
     }
 
 
 @router.post("/refresh")
 async def refresh_briefing(_user: str | None = Depends(require_auth)):
-    """强制刷新：重新抓取并写入数据库"""
+    """强制刷新：科技动态同步拉；物流抓取改后台，避免请求挂死。"""
     global _cache_ai, _cache_time_ai
     _cache_ai = None
     _cache_time_ai = 0
+    _invalidate_logistics_cache()
     data_ai = await get_briefing(refresh=True)
-    data_log = await get_logistics(refresh=True)
+    data_log = await get_logistics(refresh=True, schedule_side_effects=False)
     return {
         "ok": True,
         "ai_count": len(data_ai.get("items", [])),
         "logistics_count": data_log.get("total", 0),
+        "refreshing": bool(data_log.get("refreshing")),
         "fetched_at": datetime.now().isoformat(),
     }

@@ -1,0 +1,76 @@
+{
+  "date": "2026-08-07",
+  "status": "completed",
+  "slices": [
+    {
+      "label": "dept:百运网/品牌市场部",
+      "text": {
+        "batch_id": "683e1648bdfd410eb42bc21b230040ba",
+        "total": 1,
+        "status": "completed",
+        "success": 1,
+        "fail": 0
+      },
+      "card": {
+        "batch_id": "45b442d4849f498fa649422149b800f0",
+        "total": 1,
+        "status": "completed",
+        "success": 1,
+        "fail": 0
+      }
+    },
+    {
+      "label": "dept:百运网/品牌市场部/品牌营销组",
+      "text": {
+        "batch_id": "9b3c316a87364164be9cb0d9fe52a260",
+        "total": 5,
+        "status": "completed",
+        "success": 5,
+        "fail": 0
+      },
+      "card": {
+        "batch_id": "8a974799f65144a0a918b654539d29f5",
+        "total": 5,
+        "status": "completed",
+        "success": 5,
+        "fail": 0
+      }
+    },
+    {
+      "label": "dept:百运网/品牌市场部/新媒体运营组",
+      "text": {
+        "batch_id": "0fa680046afb45edb1eb0177a39878a7",
+        "total": 1,
+        "status": "completed",
+        "success": 1,
+        "fail": 0
+      },
+      "card": {
+        "batch_id": "d5b27d906a134b2194a1c6a6d08d0325",
+        "total": 1,
+        "status": "completed",
+        "success": 1,
+        "fail": 0
+      }
+    },
+    {
+      "label": "dept:百运网/品牌市场部/市场策划组",
+      "text": {
+        "batch_id": "48ad58dbb2b14612a5f95b353afda4f4",
+        "total": 2,
+        "status": "completed",
+        "success": 2,
+        "fail": 0
+      },
+      "card": {
+        "batch_id": "9f1f449aef0a4b978cbdb21edad79263",
+        "total": 2,
+        "status": "completed",
+        "success": 2,
+        "fail": 0
+      }
+    }
+  ],
+  "abort": false,
+  "scope": "prod"
+}

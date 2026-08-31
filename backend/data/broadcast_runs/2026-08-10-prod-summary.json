@@ -1,0 +1,357 @@
+{
+  "ok": true,
+  "error": "",
+  "date": "2026-08-10",
+  "scope": "prod",
+  "slice_count": 97,
+  "result_count": 97,
+  "banner_url": "https://wework.qpic.cn/wwpic3az/170486_4gWc3S8GSoSFzxd_1786342022/0",
+  "elapsed_s": 1436.5,
+  "text_success_sum": 378,
+  "text_fail_sum": 59,
+  "card_success_sum": 378,
+  "card_fail_sum": 59,
+  "problem_slices": [
+    {
+      "label": "dept:百运网/营销中心/客服操作部/客服组",
+      "text": {
+        "batch_id": "f88b146f656f4aa29530ec19459d801b",
+        "total": 18,
+        "status": "partial_failed",
+        "success": 17,
+        "fail": 1
+      },
+      "card": {
+        "batch_id": "c612b830dc274bf1b9ea39f79d58a0ea",
+        "total": 18,
+        "status": "partial_failed",
+        "success": 17,
+        "fail": 1
+      }
+    },
+    {
+      "label": "dept:百运网/营销中心/机场一部/李小荣组",
+      "text": {
+        "batch_id": "966a35228a0b47ad82f64a85e7c38bad",
+        "total": 17,
+        "status": "partial_failed",
+        "success": 13,
+        "fail": 4
+      },
+      "card": {
+        "batch_id": "e45055c186594045a4b6bb4ef8c2e618",
+        "total": 17,
+        "status": "partial_failed",
+        "success": 13,
+        "fail": 4
+      }
+    },
+    {
+      "label": "dept:百运网/营销中心/机场一部/孔闽娟组",
+      "text": {
+        "batch_id": "a9877976ebb0439ebb58448c6fc91cd9",
+        "total": 15,
+        "status": "partial_failed",
+        "success": 14,
+        "fail": 1
+      },
+      "card": {
+        "batch_id": "f177d2fa47484e1b9d4d39f51d0edb60",
+        "total": 15,
+        "status": "partial_failed",
+        "success": 14,
+        "fail": 1
+      }
+    },
+    {
+      "label": "dept:百运网/营销中心/机场一部/杨攀组",
+      "text": {
+        "batch_id": "acb49fe57dd04a9498f5dc47cc072220",
+        "total": 14,
+        "status": "partial_failed",
+        "success": 13,
+        "fail": 1
+      },
+      "card": {
+        "batch_id": "27124d26a3624c9c9c8f59ad0be5c237",
+        "total": 14,
+        "status": "partial_failed",
+        "success": 13,
+        "fail": 1
+      }
+    },
+    {
+      "label": "dept:百运网/战略业务发展中心/坂田业务战区/谢长春组",
+      "text": {
+        "batch_id": "b661ca6cdae2457382d184443949e4cf",
+        "total": 12,
+        "status": "partial_failed",
+        "success": 11,
+        "fail": 1
+      },
+      "card": {
+        "batch_id": "00082e59cccf4bc89781a76235579218",
+        "total": 12,
+        "status": "partial_failed",
+        "success": 11,
+        "fail": 1
+      }
+    },
+    {
+      "label": "dept:百运网/营销中心/机场三部",
+      "text": {
+        "batch_id": "a11357bfbf404bcaad3f9ee387318530",
+        "total": 11,
+        "status": "partial_failed",
+        "success": 10,
+        "fail": 1
+      },
+      "card": {
+        "batch_id": "dcd45091ac1e40a99913587b33cf7719",
+        "total": 11,
+        "status": "partial_failed",
+        "success": 10,
+        "fail": 1
+      }
+    },
+    {
+      "label": "dept:百运网/营销中心/机场二部/王峰组",
+      "text": {
+        "batch_id": "da503d0f51064f35b89401084b84848a",
+        "total": 9,
+        "status": "partial_failed",
+        "success": 7,
+        "fail": 2
+      },
+      "card": {
+        "batch_id": "8c3e34fc75884834b60e003f63c74411",
+        "total": 9,
+        "status": "partial_failed",
+        "success": 7,
+        "fail": 2
+      }
+    },
+    {
+      "label": "dept:百运网/营销中心/机场一部/谢世权组",
+      "text": {
+        "batch_id": "a89aca08960b44d38798b05460e6fc05",
+        "total": 8,
+        "status": "partial_failed",
+        "success": 7,
+        "fail": 1
+      },
+      "card": {
+        "batch_id": "8e7ddbae7f6b41f4895a00c2eb0f8eac",
+        "total": 8,
+        "status": "partial_failed",
+        "success": 7,
+        "fail": 1
+      }
+    },
+    {
+      "label": "dept:百运网/战略业务发展中心/义乌业务战区/宋敏鹏组",
+      "text": {
+        "batch_id": "55a8275110d14de3b9807574a2bfcf1a",
+        "total": 6,
+        "status": "partial_failed",
+        "success": 5,
+        "fail": 1
+      },
+      "card": {
+        "batch_id": "b9acf55a9cf04b96ab57f776a2a91a5f",
+        "total": 6,
+        "status": "partial_failed",
+        "success": 5,
+        "fail": 1
+      }
+    },
+    {
+      "label": "dept:百运网/产品中心/专线产品部/外配产品组",
+      "text": {
+        "batch_id": "d40f3d3f37fe4cfdb50f589f7df44645",
+        "total": 5,
+        "status": "partial_failed",
+        "success": 4,
+        "fail": 1
+      },
+      "card": {
+        "batch_id": "0a6c9d8eda1d4c739731c2ee394dbba3",
+        "total": 5,
+        "status": "partial_failed",
+        "success": 4,
+        "fail": 1
+      }
+    },
+    {
+      "label": "dept:百运网/战略业务发展中心/上海业务战区/业务组",
+      "text": {
+        "batch_id": "d1e8545498c648e5bd54f2157b04ab0e",
+        "total": 5,
+        "status": "partial_failed",
+        "success": 4,
+        "fail": 1
+      },
+      "card": {
+        "batch_id": "c85adab5e5594243aeb85e4b1da2a449",
+        "total": 5,
+        "status": "partial_failed",
+        "success": 4,
+        "fail": 1
+      }
+    },
+    {
+      "label": "dept:百运网/战略业务发展中心/义乌业务战区/吴菊组",
+      "text": {
+        "batch_id": "30e8bf69bb1e4036a3ff397a2f9a94fa",
+        "total": 5,
+        "status": "partial_failed",
+        "success": 4,
+        "fail": 1
+      },
+      "card": {
+        "batch_id": "812ae8c0065d42efb3d02497ed473d2f",
+        "total": 5,
+        "status": "partial_failed",
+        "success": 4,
+        "fail": 1
+      }
+    },
+    {
+      "label": "dept:百运网/战略业务发展中心/广州业务战区/业务部/汪舒怡组",
+      "text": {
+        "batch_id": "01066a717c1a4a558a3f6988074ec2a3",
+        "total": 5,
+        "status": "partial_failed",
+        "success": 4,
+        "fail": 1
+      },
+      "card": {
+        "batch_id": "1ab07f59f9ef4958a4aa7a29d5ae3aef",
+        "total": 5,
+        "status": "partial_failed",
+        "success": 4,
+        "fail": 1
+      }
+    },
+    {
+      "label": "dept:百运网/战略业务发展中心/广州业务战区/业务部/李宇杰组",
+      "text": {
+        "batch_id": "72dbafeb1fcc4fdf9ba97c97d3906ef8",
+        "total": 3,
+        "status": "partial_failed",
+        "success": 2,
+        "fail": 1
+      },
+      "card": {
+        "batch_id": "f434b947176e4d84be73701799532b35",
+        "total": 3,
+        "status": "partial_failed",
+        "success": 2,
+        "fail": 1
+      }
+    },
+    {
+      "label": "dept:百运网/战略业务发展中心/销售一部/客服组",
+      "text": {
+        "batch_id": "3caa26a89c054071beb32fc43e46d3e7",
+        "total": 3,
+        "status": "partial_failed",
+        "success": 1,
+        "fail": 2
+      },
+      "card": {
+        "batch_id": "21ca723afa574967bc728bfb62832100",
+        "total": 3,
+        "status": "partial_failed",
+        "success": 1,
+        "fail": 2
+      }
+    },
+    {
+      "label": "dept:百运网/战略业务发展中心/销售二部",
+      "text": {
+        "batch_id": "d82ffa8b2f6648439dc051b06c6fade5",
+        "total": 3,
+        "status": "partial_failed",
+        "success": 1,
+        "fail": 2
+      },
+      "card": {
+        "batch_id": "a14d01e411fb45de8c0065c163cd9dcc",
+        "total": 3,
+        "status": "partial_failed",
+        "success": 1,
+        "fail": 2
+      }
+    },
+    {
+      "label": "dept:百运网/产品中心/专线产品部/自营海运组",
+      "text": {
+        "batch_id": "aebab1e0f7594ec79ca0eac2ba72d838",
+        "total": 2,
+        "status": "partial_failed",
+        "success": 1,
+        "fail": 1
+      },
+      "card": {
+        "batch_id": "962420a9c9484033b46dddba2bfbb21d",
+        "total": 2,
+        "status": "partial_failed",
+        "success": 1,
+        "fail": 1
+      }
+    },
+    {
+      "label": "dept:百运网/战略业务发展中心/创新业务部",
+      "text": {
+        "batch_id": "9ce5303f432c4176864272c54c473c2f",
+        "total": 2,
+        "status": "partial_failed",
+        "success": 1,
+        "fail": 1
+      },
+      "card": {
+        "batch_id": "cb6af9daa3d043ac9d254b7308d466c1",
+        "total": 2,
+        "status": "partial_failed",
+        "success": 1,
+        "fail": 1
+      }
+    },
+    {
+      "label": "dept:百运网/AI与数字化中心/系统保障组",
+      "text": {
+        "batch_id": "21e5a70cf14c44eaa9ba15f7c90f3f26",
+        "total": 1,
+        "status": "failed",
+        "success": 0,
+        "fail": 1
+      },
+      "card": {
+        "batch_id": "eb6005d1d5e74a2ab66814307ad19aa3",
+        "total": 1,
+        "status": "failed",
+        "success": 0,
+        "fail": 1
+      }
+    },
+    {
+      "label": "user:0-59",
+      "text": {
+        "batch_id": "0785fee704b44e0b99dd42eb4eb57e09",
+        "total": 59,
+        "status": "partial_failed",
+        "success": 25,
+        "fail": 34
+      },
+      "card": {
+        "batch_id": "5bed6db565fc498384b31e44d2ac8c80",
+        "total": 59,
+        "status": "partial_failed",
+        "success": 25,
+        "fail": 34
+      }
+    }
+  ],
+  "problem_slice_count": 20
+}

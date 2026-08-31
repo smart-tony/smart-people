@@ -15,8 +15,9 @@ from pathlib import Path
 from fastapi import APIRouter, Depends
 from fastapi.concurrency import run_in_threadpool
 
-from db import cleanup_old_items, insert_items, get_stats, publish_all_today
-from settings import get_data_dir, require_auth
+from db import cleanup_old_events, cleanup_old_items, click_counts_by_urls, insert_items, get_stats, publish_all_today, query_events_aggregate, list_test_events, delete_test_events, get_item_by_url
+import hot_store
+from settings import get_data_dir, load_config, require_auth, today_local
 
 from routes.scrape import (
     pick_sources,
@@ -194,6 +195,28 @@ def publish_all():
     return {"ok": True, "published": count}
 
 
+@router.post("/push-daily")
+async def push_daily(daily_url: str = "", _user: str | None = Depends(require_auth)):
+    """手动触发每日内容推送（摘要 markdown + 图文卡片 news）。
+
+    daily_url: 图文卡片点击跳转地址，默认读 SMOKE_DAILY_URL 环境变量。
+    """
+    import os
+    import sys
+    from pathlib import Path
+
+    _scripts = Path(__file__).resolve().parent.parent.parent / "scripts"
+    if str(_scripts) not in sys.path:
+        sys.path.insert(0, str(_scripts))
+    from daily_smoke import run_daily_content_push
+
+    port = (os.getenv("PORT") or "8000").strip() or "8000"
+    base = f"http://127.0.0.1:{port}"
+    url = (daily_url or os.getenv("SMOKE_DAILY_URL") or "").strip()
+    summary = await run_in_threadpool(run_daily_content_push, base_url=base, daily_url=url, push=True)
+    return {"ok": summary.get("pushed", False), **summary}
+
+
 @router.post("/clear-drafts")
 def clear_drafts(days: int = 7):
     """清理 N 天前的旧草稿文件"""
@@ -213,6 +236,172 @@ def clear_drafts(days: int = 7):
 
 @router.post("/cleanup-old-items")
 def cleanup_items(days: int = 90):
-    """清理 N 天前的 SQLite 历史记录。"""
-    deleted = cleanup_old_items(days)
-    return {"ok": True, "deleted": deleted, "days": max(7, int(days or 90))}
+    """清理 N 天前的 SQLite 历史记录（items + events）。"""
+    days = max(7, int(days or 90))
+    deleted_items = cleanup_old_items(days)
+    deleted_events = cleanup_old_events(days)
+    return {
+        "ok": True,
+        "deleted": deleted_items,
+        "deleted_items": deleted_items,
+        "deleted_events": deleted_events,
+        "days": days,
+    }
+
+
+@router.get("/cleanup-test-events")
+def cleanup_test_events_preview():
+    """dry-run：列出 weeks.db.events 与 hot.db 中命中测试黑名单的脏数据，不删除。"""
+    events = list_test_events()
+    hot = hot_store.list_test_hot_items()
+    return {
+        "ok": True,
+        "dry_run": True,
+        "events": events,
+        "hot_items": hot,
+        "events_count": len(events),
+        "hot_items_count": len(hot),
+    }
+
+
+@router.post("/cleanup-test-events")
+def cleanup_test_events_apply():
+    """正式执行：删除 weeks.db.events 与 hot.db 中命中测试黑名单的脏数据。"""
+    deleted_events = delete_test_events()
+    deleted_hot = hot_store.delete_test_hot_items()
+    return {
+        "ok": True,
+        "dry_run": False,
+        "deleted_events": deleted_events,
+        "deleted_hot_items": deleted_hot,
+    }
+
+
+def _weight_suggestions(agg: dict) -> dict:
+    """根据点击聚合与当前 featured.weights.json，给出人工调权建议（不写文件）。
+
+    小样本保护：clicks < 10 的源/任务不给出建议，避免噪声下调。
+    """
+    weights = load_config("featured.weights.json", {}) or {}
+    source_boost = weights.get("source_boost", {}) or {}
+    task_boost = weights.get("task_boost", {}) or {}
+    min_clicks = 10
+
+    def _rank_deltas(items: list[dict], key: str) -> list[dict]:
+        items = [it for it in items if it.get("clicks", 0) >= min_clicks]
+        if not items:
+            return []
+        clicks = [it["clicks"] for it in items]
+        max_c = max(clicks) or 1
+        out = []
+        for it in items:
+            cur = int(it.get("current", 0))
+            ratio = it["clicks"] / max_c
+            if ratio >= 0.66:
+                delta = 3
+            elif ratio >= 0.33:
+                delta = 1
+            else:
+                # 小样本下只提示上调；下调需达到绝对点击门槛且相对明显偏低
+                delta = -2 if it["clicks"] >= max(min_clicks * 2, 20) else 0
+            if delta == 0:
+                continue
+            suggested = max(0, min(30, cur + delta))
+            if suggested == cur:
+                continue
+            out.append({
+                key: it[key],
+                "clicks": it["clicks"],
+                "current": cur,
+                "suggested": suggested,
+                "delta": suggested - cur,
+            })
+        return out
+
+    src_items = [
+        {"domain": s["domain"], "clicks": s["clicks"], "current": source_boost.get(s["domain"], 0)}
+        for s in agg.get("ctr_by_source", [])
+        if s.get("domain") and s["domain"] != "(unknown)"
+    ]
+    task_items = [
+        {"task": t["task"], "clicks": t["clicks"], "current": task_boost.get(t["task"], 0)}
+        for t in agg.get("ctr_by_task", [])
+    ]
+    return {
+        "source_boost": _rank_deltas(src_items, "domain"),
+        "task_boost": _rank_deltas(task_items, "task"),
+        "min_clicks": min_clicks,
+    }
+
+
+@router.get("/analytics")
+async def analytics(days: int = 7):
+    """点击埋点聚合 + 调权建议（供埋点分析模块页）。
+
+    同时把达到热度门槛的条目沉淀到独立 hot.db 做历史分析。
+    """
+    days = max(1, min(int(days or 7), 90))
+    agg = await run_in_threadpool(query_events_aggregate, days)
+    agg["weight_suggestions"] = _weight_suggestions(agg)
+    agg["hot_threshold"] = hot_store.HOT_ITEM_MIN_CLICKS
+    # 热门入库：窗口内 clicks >= 门槛的 top_items
+    await run_in_threadpool(_persist_hot_items, agg.get("top_items", []))
+    return {"ok": True, **agg}
+
+
+def _persist_hot_items(top_items: list[dict]) -> None:
+    if not top_items:
+        return
+    today_str = today_local()
+    from db import is_test_source_url
+
+    hot = [
+        it for it in top_items
+        if it.get("clicks", 0) >= hot_store.HOT_ITEM_MIN_CLICKS
+        and not is_test_source_url(it.get("url", ""))
+    ]
+    if not hot:
+        return
+    counts = click_counts_by_urls([it["url"] for it in hot], today_str)
+    for it in hot:
+        c = counts.get(it["url"], {"total": it["clicks"], "today": it["clicks"]})
+        try:
+            hot_store.upsert_hot_item(
+                source_url=it["url"],
+                title=it.get("title", ""),
+                content=it.get("content", ""),
+                section=it.get("section", ""),
+                task=it.get("task", ""),
+                source_name=it.get("source_name", ""),
+                total_clicks=c["total"],
+                today_clicks=c["today"],
+                today_str=today_str,
+            )
+        except Exception:
+            pass
+
+
+@router.get("/hot-items")
+async def hot_items(limit: int = 50, section: str = ""):
+    """历史热门条目（独立 hot.db 累计汇总）。"""
+    items = await run_in_threadpool(hot_store.list_hot_items, limit, section)
+    sections = await run_in_threadpool(hot_store.hot_sections)
+    return {"ok": True, "items": items, "sections": sections, "threshold": hot_store.HOT_ITEM_MIN_CLICKS}
+
+
+@router.get("/hot-trend")
+async def hot_trend(url: str, days: int = 30):
+    """单个热门条目的每日点击趋势（独立 hot.db 历史快照）。"""
+    if not url:
+        return {"ok": True, "trend": []}
+    trend = await run_in_threadpool(hot_store.hot_item_trend, url, days)
+    return {"ok": True, "url": url, "trend": trend}
+
+
+@router.get("/item-detail")
+async def item_detail(url: str):
+    """按 source_url 查 items 表完整字段，供埋点分析详情浮层跳转用。"""
+    item = await run_in_threadpool(get_item_by_url, url)
+    if not item:
+        return {"ok": False, "found": False, "error": "未找到对应条目（可能已清理或为测试数据）"}
+    return {"ok": True, "found": True, "item": item}

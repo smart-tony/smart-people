@@ -1,4 +1,15 @@
 services:
+  # 匿名客户经营 BI：独立 nginx 静态站（首屏轻量 + /data/customers.json 异步），与日报隔离
+  customer-bi:
+    image: nginx:alpine
+    container_name: customer-bi
+    restart: unless-stopped
+    ports:
+      - "8011:80"
+    volumes:
+      - ./customer_bi/web:/usr/share/nginx/html:ro
+      - ./deploy/customer-bi.nginx.conf:/etc/nginx/conf.d/default.conf:ro
+
   morning-news:
     build: .
     container_name: morning-news
@@ -11,15 +22,17 @@ services:
       - ./data:/app/data
       # 配置文件（如需修改 config 在线生效）
       - ./config:/app/config:ro
+      # 匿名 BI 轻量静态站（供 :8010/customer-bi/；域名侧优先反代到独立 customer-bi）
+      - ./customer_bi/web:/app/customer_bi/web:ro
     env_file:
       - .env
     environment:
       - APP_HOST=0.0.0.0
       - PORT=8000
 
-      # 定时刷新：北京时间每天 08:30 / 10:00 / 14:00 三档，晚上不抓
+      # 定时刷新：北京时间 08:30 / 10:00 / 10:20 / 14:00；10:20 赶在 10:30 推群前再抓一波
       - LOGISTICS_AUTO_REFRESH_TZ=Asia/Shanghai
-      - LOGISTICS_AUTO_REFRESH_TIMES=08:30,10:00,14:00
+      - LOGISTICS_AUTO_REFRESH_TIMES=08:30,10:00,10:20,14:00
       - LOGISTICS_STALE_TRIGGER_SECONDS=14400
       - LOGISTICS_HEALTH_MAX_AGE_SECONDS=72000
 
@@ -29,6 +42,13 @@ services:
       - COMPACT_LONG_BODY_MIN_CHARS=1800
       - COMPACT_LONG_BODY_MAX_INPUT_CHARS=5000
       - COMPACT_LONG_BODY_MAX_ITEMS=8
+      # LongBodyAgent 并行精炼并发数；串行最坏 8×12s≈96s 会撑爆单模块抓取超时，并行后压到 ~12s
+      - COMPACT_LONG_BODY_CONCURRENCY=4
+      # 单个 task_type 抓取管道（列表+正文+精炼）整体超时；曾为 45s 被 compact 串行拖垮，放宽到 90s
+      - LOGISTICS_SOURCE_TIMEOUT_SECONDS=90
+      # 定时全量刷新总超时（秒）；页面 live_refresh 代码内另用更短窗口
+      - LOGISTICS_REFRESH_TOTAL_TIMEOUT=240
+      # 企微日报：每天 10:30 固定推一次（时刻见 .env SMOKE_DAILY_PUSH_TIME；精选变动默认不推）
 
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/api/health', timeout=8).status==200 else 1)"]
@@ -36,5 +56,5 @@ services:
       timeout: 10s
       retries: 3
 
-  # 定时刷新由 morning-news 服务内置 _auto_refresh_loop 负责：北京时间 08:30/10:00/14:00。
+  # 定时刷新由 morning-news 服务内置 _auto_refresh_loop 负责：北京时间 08:30/10:00/10:20/14:00。
   # Docker 部署不再启动 cron_scraper.py --loop 或额外 sidecar，避免重复抓取。

@@ -184,9 +184,9 @@ def get_app_tz() -> ZoneInfo:
 def get_auto_refresh_times() -> list[tuple[int, int]]:
     """自动抓取时刻表（北京时间），默认 08:30 / 10:00 / 14:00。
 
-    环境变量 LOGISTICS_AUTO_REFRESH_TIMES=08:30,10:00,14:00
+    环境变量 LOGISTICS_AUTO_REFRESH_TIMES=08:30,10:00,10:20,14:00
     """
-    raw = os.getenv("LOGISTICS_AUTO_REFRESH_TIMES", "08:30,10:00,14:00").strip()
+    raw = os.getenv("LOGISTICS_AUTO_REFRESH_TIMES", "08:30,10:00,10:20,14:00").strip()
     parsed: list[tuple[int, int]] = []
     for part in raw.split(","):
         part = part.strip()
@@ -282,6 +282,77 @@ def local_date_bounds(date_str: str | None = None) -> tuple[str, str]:
     start_utc = start_local.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     end_utc = end_local.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     return start_utc, end_utc
+
+
+def get_daily_smoke_push_time() -> tuple[int, int]:
+    """企微日报固定推送时刻（北京时间），默认 08:30。
+
+    环境变量 SMOKE_DAILY_PUSH_TIME=08:30
+    """
+    raw = os.getenv("SMOKE_DAILY_PUSH_TIME", "08:30").strip()
+    try:
+        hh, mm = raw.split(":", 1)
+        hour, minute = int(hh), int(mm)
+        if 0 <= hour <= 23 and 0 <= minute <= 59:
+            return hour, minute
+    except ValueError:
+        pass
+    return 8, 30
+
+
+def next_daily_smoke_push(now: datetime | None = None) -> datetime:
+    """返回下一次固定日报推送时刻（带时区）。"""
+    tz = get_app_tz()
+    now = now or datetime.now(tz)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=tz)
+    else:
+        now = now.astimezone(tz)
+    hour, minute = get_daily_smoke_push_time()
+    candidate = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if candidate > now:
+        return candidate
+    tomorrow = now + timedelta(days=1)
+    return tomorrow.replace(hour=hour, minute=minute, second=0, microsecond=0)
+
+
+def seconds_until_next_daily_smoke_push(now: datetime | None = None) -> int:
+    """距下一次固定早报的秒数；最小 1，避免 0 造成忙等。"""
+    target = next_daily_smoke_push(now)
+    tz = get_app_tz()
+    now = now or datetime.now(tz)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=tz)
+    else:
+        now = now.astimezone(tz)
+    return max(1, int((target - now).total_seconds()))
+
+
+def daily_smoke_push_grace_seconds() -> int:
+    """08:30 后宽限补推窗口（秒），默认 900（15 分钟）。"""
+    return max(60, _env_int("SMOKE_DAILY_PUSH_GRACE_SECONDS", 900))
+
+
+def should_catch_up_daily_smoke_push(
+    now: datetime,
+    *,
+    last_pushed_day: str = "",
+) -> bool:
+    """服务在固定推送时刻后、宽限窗口内启动/重启时，是否应补推当日早报。"""
+    tz = get_app_tz()
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=tz)
+    else:
+        now = now.astimezone(tz)
+    today = now.strftime("%Y-%m-%d")
+    if last_pushed_day == today:
+        return False
+    hour, minute = get_daily_smoke_push_time()
+    push_at = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if now < push_at:
+        return False
+    grace_end = push_at + timedelta(seconds=daily_smoke_push_grace_seconds())
+    return now <= grace_end
 
 
 # ── 认证依赖 ─────────────────────────────────────────────

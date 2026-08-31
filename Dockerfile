@@ -50,6 +50,7 @@ RUN playwright install chromium && playwright install-deps chromium
 COPY backend/ ./backend/
 COPY config/ ./config/
 COPY static/ ./static/
+COPY scripts/ ./scripts/
 COPY *.html ./
 COPY cron_scraper.py ./
 

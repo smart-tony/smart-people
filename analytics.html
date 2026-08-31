@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>埋点分析 · 晨间星闻</title>
+<style>
+:root{
+  --blue:#1A5FDC;--blue-dark:#1250b5;--bg:#f0f4fb;--card:#fff;
+  --text:#1e293b;--muted:#94a3b8;--border:#e2e8f0;
+  --ok:#059669;--err:#dc2626;--warn:#d97706;--soft:#eef3ff;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text);min-height:100vh}
+.topbar{position:sticky;top:0;z-index:10;background:rgba(255,255,255,.92);backdrop-filter:blur(16px);border-bottom:1px solid var(--border);padding:14px 24px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.topbar h1{font-size:18px;color:var(--blue-dark)}
+.topbar .sub{font-size:12px;color:var(--muted)}
+.topbar .spacer{flex:1}
+.topbar a{color:var(--muted);text-decoration:none;font-size:13px}
+.topbar a:hover{color:var(--blue)}
+.topbar select,.topbar button{font-family:inherit}
+.sel{padding:8px 12px;border:1px solid var(--border);border-radius:8px;font-size:13px;background:#fff;color:var(--text)}
+.btn{padding:8px 16px;border:none;border-radius:8px;font-size:13px;cursor:pointer;font-weight:600}
+.btn-primary{background:var(--blue);color:#fff}
+.btn-primary:hover{background:var(--blue-dark)}
+.btn-ghost{background:#fff;border:1px solid var(--border);color:var(--text)}
+.btn-ghost:hover{border-color:var(--blue);color:var(--blue)}
+.main{max-width:1080px;margin:0 auto;padding:24px 16px 60px}
+/* KPI */
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:20px}
+.kpi{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px 18px}
+.kpi .n{font-size:26px;font-weight:800;color:var(--blue);line-height:1.1}
+.kpi .l{font-size:12px;color:var(--muted);margin-top:6px}
+/* 卡片区块 */
+.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:18px 20px;margin-bottom:18px}
+.card-h{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;flex-wrap:wrap}
+.card-h h2{font-size:15px;font-weight:700}
+.card-h .hint{font-size:12px;color:var(--muted)}
+.badge{font-size:11px;padding:2px 8px;border-radius:10px;background:var(--soft);color:var(--blue);font-weight:600}
+/* 条形占比 */
+.bar-row{display:flex;align-items:center;gap:12px;margin:8px 0}
+.bar-row .lbl{width:96px;font-size:13px;flex-shrink:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar-track{flex:1;height:10px;background:#eef3ff;border-radius:6px;overflow:hidden}
+.bar-fill{height:100%;background:linear-gradient(90deg,var(--blue),#4f8cff);border-radius:6px}
+.bar-row .v{width:84px;font-size:12px;color:var(--muted);text-align:right;flex-shrink:0}
+/* 条目列表 */
+.items{display:flex;flex-direction:column;gap:10px}
+.item{border:1px solid var(--border);border-radius:10px;padding:12px 14px;background:#fafcff;display:flex;gap:14px;align-items:flex-start}
+.item:hover{border-color:#ccddf5}
+.item-main{flex:1;min-width:0}
+.item-title{font-size:14px;font-weight:600;line-height:1.5;overflow-wrap:anywhere;word-break:break-word}
+.item-meta{font-size:12px;color:var(--muted);margin-top:5px;overflow-wrap:anywhere;word-break:break-word}
+.item-desc{font-size:12px;color:#475569;margin-top:6px;line-height:1.6;overflow-wrap:anywhere;word-break:break-word}
+.item-count{flex-shrink:0;text-align:right}
+.item-count .n{font-size:18px;font-weight:800;color:var(--blue)}
+.item-count .u{font-size:11px;color:var(--muted)}
+.tag{display:inline-block;font-size:11px;padding:2px 8px;border-radius:10px;background:var(--soft);color:var(--blue);margin-right:6px}
+.link{color:var(--blue);text-decoration:none;cursor:pointer}
+.link:hover{text-decoration:underline}
+.empty{padding:24px;text-align:center;color:var(--muted);font-size:13px}
+/* 表格 */
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--border);overflow-wrap:anywhere;word-break:break-word;max-width:320px}
+th{color:var(--muted);font-weight:600;font-size:12px}
+td.num,th.num{text-align:right}
+.delta-up{color:var(--ok);font-weight:700}
+.delta-down{color:var(--err);font-weight:700}
+/* 趋势 mini */
+.trend{display:flex;align-items:flex-end;gap:3px;height:60px;margin-top:8px}
+.trend .b{flex:1;background:linear-gradient(180deg,#4f8cff,var(--blue));border-radius:3px 3px 0 0;min-width:4px}
+.trend .x{font-size:10px;color:var(--muted);text-align:center}
+.tabs{display:flex;gap:8px;margin-bottom:18px;flex-wrap:wrap}
+.tab{padding:8px 16px;border-radius:8px;background:#fff;border:1px solid var(--border);font-size:13px;cursor:pointer;font-weight:600;color:var(--text)}
+.tab.active{background:var(--blue);color:#fff;border-color:var(--blue)}
+.muted{color:var(--muted);font-size:12px}
+.loading{padding:30px;text-align:center;color:var(--muted)}
+/* 详情浮层 */
+.panel-overlay{position:fixed;inset:0;background:rgba(15,23,42,.45);backdrop-filter:blur(2px);z-index:50;display:none;overflow-y:auto}
+.panel-overlay.open{display:block}
+.panel{max-width:680px;margin:40px auto;background:#fff;border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.25);padding:22px 24px}
+.panel-head{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+.panel-close{padding:6px 14px;border:1px solid var(--border);border-radius:8px;background:#fff;cursor:pointer;font-size:13px}
+.panel-close:hover{border-color:var(--blue);color:var(--blue)}
+.panel-src{font-size:12px;color:var(--muted)}
+.panel-title{font-size:17px;font-weight:700;line-height:1.5;overflow-wrap:anywhere;word-break:break-word;margin-bottom:8px}
+.panel-meta{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.panel-tag{font-size:11px;padding:2px 8px;border-radius:10px;background:var(--soft);color:var(--blue)}
+.panel-block{margin-bottom:14px}
+.panel-block-title{font-size:12px;color:var(--muted);font-weight:600;margin-bottom:4px}
+.panel-block-body{font-size:14px;line-height:1.7;color:var(--text);overflow-wrap:anywhere;word-break:break-word}
+.panel-block-body.strong{color:#0f172a;font-weight:500}
+.panel-link{display:inline-block;margin-top:6px;padding:8px 16px;background:var(--blue);color:#fff;border-radius:8px;text-decoration:none;font-size:13px;font-weight:600}
+.panel-link:hover{background:var(--blue-dark)}
+/* SVG 图表 */
+.chart-empty{padding:20px;text-align:center;color:var(--muted);font-size:13px}
+svg .axis{stroke:#e2e8f0;stroke-width:1}
+svg .grid{stroke:#f1f5f9;stroke-width:1}
+svg .lbl{font-size:10px;fill:var(--muted)}
+svg .bar{transition:.2s}
+.legend{display:flex;gap:14px;flex-wrap:wrap;margin-top:8px;font-size:12px;color:var(--text)}
+.legend .dot{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:middle}
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <h1>📊 埋点分析</h1>
+  <span class="sub">基于匿名点击，用于内容热度与人工调权</span>
+  <span class="spacer"></span>
+  <a href="/admin">← 返回后台</a>
+  <a href="/daily" target="_blank">日报 →</a>
+</div>
+
+<div class="main">
+
+  <div class="tabs">
+    <div class="tab active" id="tab-realtime" onclick="switchTab('realtime')">实时热度（窗口聚合）</div>
+    <div class="tab" id="tab-history" onclick="switchTab('history')">历史热门（沉淀库）</div>
+  </div>
+
+  <div style="display:flex;gap:10px;align-items:center;margin-bottom:18px;flex-wrap:wrap;">
+    <select id="days" class="sel" onchange="loadAll()">
+      <option value="1">近 1 天</option>
+      <option value="7" selected>近 7 天</option>
+      <option value="30">近 30 天</option>
+      <option value="90">近 90 天</option>
+    </select>
+    <button class="btn btn-primary" onclick="loadAll()">加载分析</button>
+    <span class="muted" id="hint"></span>
+  </div>
+
+  <!-- 实时热度 -->
+  <div id="realtime">
+    <div class="kpis" id="kpis"></div>
+
+    <div class="card">
+      <div class="card-h"><h2>页面访问与阅读</h2><span class="hint" id="pageHint">随上方时间范围变化</span></div>
+      <div id="pageStats"></div>
+      <div id="scrollDepthBox" style="margin-top:6px"></div>
+      <div style="margin-top:16px">
+        <div class="muted" style="margin-bottom:8px;font-weight:600">分板块统计（随上方时间范围变化）</div>
+        <div id="bySection"></div>
+      </div>
+      <div style="margin-top:16px">
+        <div class="muted" style="margin-bottom:8px;font-weight:600">按天细分（所选范围内每一天都列出，无访问显示 0）</div>
+        <div id="readByDay"></div>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:18px">
+      <div class="card">
+        <div class="card-h"><h2>访问来源（utm_source）</h2><span class="hint">推送渠道归因</span></div>
+        <div id="pvSource"></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><h2>推送活动（utm_campaign）</h2><span class="hint">按日期/活动</span></div>
+        <div id="pvCampaign"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><h2>每日点击趋势</h2><span class="hint" id="trendHint"></span></div>
+      <div id="dailyChart"></div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:18px">
+      <div class="card">
+        <div class="card-h"><h2>事件类型分布</h2></div>
+        <div id="eventChart"></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><h2>板块点击占比</h2><span class="hint" id="secHint"></span></div>
+        <div id="sections"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><h2>热门条目 Top</h2><span class="hint">点击卡片查看详情与原文</span></div>
+      <div class="items" id="topItems"></div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:18px" id="grid2">
+      <div class="card">
+        <div class="card-h"><h2>来源域名点击</h2></div>
+        <div id="sources"></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><h2>任务类型点击</h2></div>
+        <div id="tasks"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><h2>调权建议</h2><span class="hint">人工采纳，不自动改配置</span></div>
+      <div id="suggestions"></div>
+    </div>
+  </div>
+
+  <!-- 历史热门 -->
+  <div id="history" style="display:none">
+    <div class="card">
+      <div class="card-h">
+        <h2>历史热门条目</h2>
+        <span class="hint">独立 hot.db 累计汇总，跨天保留 · 门槛 <span id="thr"></span> 点击</span>
+      </div>
+      <div class="items" id="hotItems"></div>
+    </div>
+    <div class="card" id="trendCard" style="display:none">
+      <div class="card-h"><h2 id="trendTitle">趋势</h2><button class="btn btn-ghost" onclick="closeTrend()">关闭</button></div>
+      <div id="trendChart"></div>
+    </div>
+  </div>
+
+</div>
+
+<!-- 详情浮层 -->
+<div class="panel-overlay" id="po" onclick="closeDetail()">
+  <div class="panel" onclick="event.stopPropagation()">
+    <div class="panel-head">
+      <button class="panel-close" onclick="closeDetail()">&larr; 返回</button>
+      <span class="panel-src" id="ps"></span>
+    </div>
+    <div class="panel-title" id="pt"></div>
+    <div class="panel-meta" id="pm"></div>
+    <div id="pd"></div>
+    <a class="panel-link" id="pl" href="#" target="_blank">查看原文</a>
+  </div>
+</div>
+
+<script>
+function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;')}
+function host(u){try{return new URL(u).hostname.replace(/^www\./,'')}catch(e){return u||''}}
+function barPct(v,max){
+  if(!v || max<=0) return 0;
+  return Math.max(2, Math.round(v/max*100));
+}
+function bindUrlActions(root){
+  if(!root||root.dataset.urlBound)return;
+  root.dataset.urlBound='1';
+  root.addEventListener('click',e=>{
+    const trend=e.target.closest('[data-action="trend"]');
+    if(trend){
+      e.preventDefault();
+      e.stopPropagation();
+      loadTrend(trend.getAttribute('data-url')||'');
+      return;
+    }
+    const detail=e.target.closest('[data-action="detail"]');
+    if(detail) openDetail(detail.getAttribute('data-url')||'');
+  });
+}
+
+const EVENT_COLORS={item_click:'#1A5FDC',outlink_click:'#059669',tab_switch:'#d97706',page_view:'#7c3aed',heartbeat:'#0891b2',scroll_depth:'#db2777'};
+const EVENT_LABELS={item_click:'卡片点击',outlink_click:'外链点击',tab_switch:'切栏',page_view:'页面打开',heartbeat:'阅读心跳',scroll_depth:'滚动深度'};
+
+function dailyChartSVG(data){
+  if(!data||!data.length) return '<div class="chart-empty">该时段暂无点击</div>';
+  const W=680,H=180,padL=34,padR=10,padT=14,padB=26;
+  const max=Math.max(...data.map(d=>d.clicks),1);
+  const n=data.length;
+  const bw=(W-padL-padR)/n;
+  const barW=Math.min(28,Math.max(6,bw-2));
+  const x=i=>padL+i*bw+(bw-barW)/2;
+  const y=v=>padT+(H-padT-padB)*(1-v/max);
+  let bars='',labels='';
+  data.forEach((d,i)=>{
+    const bh=H-padT-padB - (y(d.clicks)-padT);
+    const by=y(d.clicks);
+    bars+=`<rect class="bar" x="${x(i).toFixed(1)}" y="${by.toFixed(1)}" width="${barW}" height="${Math.max(0,bh).toFixed(1)}" rx="3" fill="#4f8cff"><title>${esc(d.date)}: ${d.clicks} 点击</title></rect>`;
+    // 标签：点太多时只标首尾和峰值
+    const isEdge=(i===0||i===n-1);
+    const isPeak=d.clicks===max;
+    if(isEdge||isPeak||n<=12){
+      const lx=padL+i*bw+bw/2;
+      labels+=`<text class="lbl" x="${lx.toFixed(1)}" y="${H-8}" text-anchor="middle">${esc(d.date.slice(5))}</text>`;
+    }
+  });
+  // y 轴刻度
+  const ticks=[0,Math.round(max/2),max];
+  let yAxis='';
+  ticks.forEach(t=>{yAxis+=`<line class="grid" x1="${padL}" x2="${W-padR}" y1="${y(t)}" y2="${y(t)}"/><text class="lbl" x="${padL-6}" y="${(y(t)+3)}" text-anchor="end">${t}</text>`;});
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" preserveAspectRatio="xMidYMid meet"><g>${yAxis}${bars}${labels}</g></svg>`;
+}
+
+function donutSVG(pairs){
+  // pairs: [[label,value,color]...]
+  const total=pairs.reduce((s,p)=>s+p[1],0);
+  if(!total) return '<div class="chart-empty">暂无事件</div>';
+  const R=58,r=34,cx=70,cy=70;
+  let acc=0;let arcs='';
+  pairs.forEach(([lab,v,col])=>{
+    if(v<=0)return;
+    const frac=v/total;
+    const a0=acc*2*Math.PI- Math.PI/2;
+    const a1=(acc+frac)*2*Math.PI- Math.PI/2;
+    acc+=frac;
+    const large=frac>0.5?1:0;
+    const x0=cx+R*Math.cos(a0),y0=cy+R*Math.sin(a0);
+    const x1=cx+R*Math.cos(a1),y1=cy+R*Math.sin(a1);
+    const xi=cx+r*Math.cos(a1),yi=cy+r*Math.sin(a1);
+    const xo=cx+r*Math.cos(a0),yo=cy+r*Math.sin(a0);
+    arcs+=`<path d="M ${x0} ${y0} A ${R} ${R} 0 ${large} 1 ${x1} ${y1} L ${xi} ${yi} A ${r} ${r} 0 ${large} 0 ${xo} ${yo} Z" fill="${col}"><title>${esc(lab)}: ${v} (${(frac*100).toFixed(0)}%)</title></path>`;
+  });
+  const legend=pairs.map(([lab,v,col])=>`<span class="dot" style="background:${col}"></span>${esc(lab)} ${v}`).join('');
+  return `<div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap"><svg viewBox="0 0 140 140" width="140" height="140"><g>${arcs}<text x="70" y="74" text-anchor="middle" font-size="18" font-weight="700" fill="#1e293b">${total}</text></g></svg><div class="legend">${legend}</div></div>`;
+}
+
+let currentTab='realtime';
+let topItemsCache={};   // url -> item（实时 Top 快照，详情浮层即时填充用）
+let hotItemsCache={};   // url -> item（历史热门快照）
+let lastPageData=null;
+let sdFilter='all';     // all=整页合计，否则为板块中文名
+
+function switchTab(t){
+  currentTab=t;
+  document.getElementById('realtime').style.display=t==='realtime'?'block':'none';
+  document.getElementById('history').style.display=t==='history'?'block':'none';
+  document.getElementById('tab-realtime').classList.toggle('active',t==='realtime');
+  document.getElementById('tab-history').classList.toggle('active',t==='history');
+  if(t==='history'&&!document.getElementById('hotItems').dataset.loaded)loadHot();
+}
+
+async function loadAll(){
+  const days=document.getElementById('days').value||7;
+  document.getElementById('hint').textContent='加载中...';
+  try{
+    const r=await fetch('/api/admin/analytics?days='+days);
+    if(!r.ok){document.getElementById('hint').textContent='加载失败 HTTP '+r.status;return}
+    const d=await r.json();
+    renderRealtime(d);
+    document.getElementById('hint').textContent='';
+    // 切到历史时自动刷新
+    document.getElementById('hotItems').dataset.loaded='';
+  }catch(e){document.getElementById('hint').textContent='加载失败：'+e.message}
+}
+
+function fmtSec(s){s=Math.round(s||0);if(s<60)return s+'秒';const m=Math.floor(s/60);const r=s%60;return r?m+'分'+r+'秒':m+'分钟'}
+
+function setScrollFilter(v){
+  sdFilter=v||'all';
+  renderScrollDepth();
+}
+
+function renderScrollDepth(){
+  const box=document.getElementById('scrollDepthBox');
+  if(!box) return;
+  const pg=lastPageData||{};
+  const sections=pg.by_section||[];
+  const sdOrder=['100','75','50','25'];
+  let sd, uv, scopeLabel;
+  if(sdFilter==='all'){
+    sd=pg.scroll_depth||{};
+    uv=pg.uv||0;
+    scopeLabel='整页合计';
+  }else{
+    const sec=sections.find(s=>(s.label||s.section)===sdFilter);
+    sd=(sec&&sec.scroll_depth)||{'25':0,'50':0,'75':0,'100':0};
+    uv=sec? (sec.uv||0) : 0;
+    scopeLabel=sdFilter;
+  }
+  const sdBase=Math.max(uv, ...sdOrder.map(x=>sd[x]||0), 1);
+  const opts=['<option value="all">整页合计</option>']
+    .concat(sections.map(s=>{
+      const name=s.label||s.section;
+      return `<option value="${esc(name)}">${esc(name)}</option>`;
+    })).join('');
+  box.innerHTML=
+    `<div class="card-h" style="margin-bottom:8px">
+      <div>
+        <div class="muted" style="font-weight:600;color:var(--text)">滚动深度分布 · ${esc(scopeLabel)}</div>
+        <div class="muted" style="margin-top:4px;font-size:11px;line-height:1.5">当前看的是「${esc(scopeLabel)}」在该板块内滑了多深。请用右侧下拉切换板块。滑到 60% 的人会计入 25% 和 50% 两档。100% 档≈读完。为 0 的档位不再着色。</div>
+      </div>
+      <select class="sel" id="sdSection" onchange="setScrollFilter(this.value)">${opts}</select>
+    </div>
+    ${sdOrder.map(b=>{
+      const n=sd[b]||0;
+      const w=barPct(n,sdBase);
+      const fill=n>0?`<div class="bar-fill" style="width:${w}%"></div>`:'';
+      return `<div class="bar-row"><div class="lbl">${b}%</div>
+        <div class="bar-track">${fill}</div>
+        <div class="v">${n} 人 · ${(n/sdBase*100).toFixed(0)}%</div></div>`;
+    }).join('')}`;
+  const sel=document.getElementById('sdSection');
+  if(sel) sel.value=sdFilter;
+}
+
+function renderRealtime(d){
+  const t=d.totals||{};const be=t.by_event||{};
+  const cards=[
+    ['总点击',t.total||0],['唯一访客',t.unique_sessions||0],['覆盖天数',t.days_covered||0],
+    ['卡片点击',be.item_click||0],['外链点击',be.outlink_click||0],['切栏',be.tab_switch||0]
+  ];
+  document.getElementById('kpis').innerHTML=cards.map(c=>`<div class="kpi"><div class="n">${c[1]}</div><div class="l">${c[0]}</div></div>`).join('');
+
+  // 页面访问与阅读
+  const pg=d.page||{};
+  lastPageData=pg;
+  const rangeDays=pg.days||d.days||document.getElementById('days').value||7;
+  const hintEl=document.getElementById('pageHint');
+  if(hintEl) hintEl.textContent='当前：近 '+rangeDays+' 天 · 随上方选择变化';
+  document.getElementById('pageStats').innerHTML=
+    `<div class="kpis" style="margin-bottom:14px">
+      <div class="kpi"><div class="n">${pg.uv||0}</div><div class="l">访问人数（近${rangeDays}天）</div></div>
+      <div class="kpi"><div class="n">${pg.pv||0}</div><div class="l">页面打开（近${rangeDays}天）</div></div>
+      <div class="kpi"><div class="n">${fmtSec(pg.avg_read_sec)}</div><div class="l">平均阅读时长</div></div>      <div class="kpi"><div class="n">${fmtSec(pg.median_read_sec)}</div><div class="l">阅读时长中位数（推荐）</div></div>
+    </div>
+    <div class="muted" style="margin-bottom:10px;font-size:11px;line-height:1.5">访问人数按所选天数内去重会话统计。页面打开 = 实际加载次数；没有打开埋点的历史到访按该会话补 1 次（切栏不算打开）。阅读时长按「打开到离开」计时，单次超过 10 分钟按 10 分钟算，挂机不影响。<b>看时长请以中位数为准；平均时长容易被个别挂机拉高，仅供参考。</b>阅读时长、滚动深度从 2026-08-17 起采集。</div>`;
+  renderScrollDepth();
+
+  // 按天：访问人数 + 点击 + 时长（随时间范围区分）
+  const rbd=pg.read_by_day||[];
+  document.getElementById('readByDay').innerHTML=rbd.length?
+    `<table><thead><tr><th>日期</th><th class="num">访问人数</th><th class="num">卡片点击</th><th class="num">页面打开</th><th class="num">时长中位数</th><th class="num">平均时长</th></tr></thead><tbody>${rbd.slice().reverse().map(r=>{
+      const empty=!(r.uv||r.clicks||r.pv);
+      const dim=empty?' style="color:var(--muted)"':'';
+      return `<tr${dim}><td>${esc(r.date)}${empty?' <span class="muted">无访问</span>':''}</td><td class="num">${r.uv}</td><td class="num">${r.clicks||0}</td><td class="num">${r.pv}</td><td class="num">${fmtSec(r.median_read_sec)}</td><td class="num">${fmtSec(r.avg_read_sec)}</td></tr>`;
+    }).join('')}</tbody></table>`
+    :'<div class="empty">该时间范围内暂无数据</div>';
+
+  // 分板块统计
+  const bs=pg.by_section||[];
+  document.getElementById('bySection').innerHTML=bs.length?
+    `<table><thead><tr><th>板块</th><th class="num">访问人数</th><th class="num">卡片点击</th><th class="num">切栏</th><th class="num">页面打开</th><th class="num">时长中位数</th><th class="num">读完人数</th></tr></thead><tbody>${bs.map(r=>
+      `<tr><td>${esc(r.label||r.section)}</td><td class="num">${r.uv}</td><td class="num">${r.clicks||0}</td><td class="num">${r.tab_switch||0}</td><td class="num">${r.pv}</td><td class="num">${fmtSec(r.median_read_sec)}</td><td class="num">${r.full_read_users}</td></tr>`
+    ).join('')}</tbody></table>`
+    :'<div class="empty">该时间范围内暂无分板块数据</div>';
+
+  // 渠道归因
+  const pvs=pg.pv_by_source||[];
+  const pvsMax=Math.max(...pvs.map(s=>s.pv),1);
+  document.getElementById('pvSource').innerHTML=pvs.length?pvs.map(s=>
+    `<div class="bar-row"><div class="lbl" title="${esc(s.source)}">${esc(s.source)}</div>
+      <div class="bar-track"><div class="bar-fill" style="width:${barPct(s.pv,pvsMax)}%"></div></div>
+      <div class="v">${s.pv} PV</div></div>`).join(''):'<div class="empty">暂无来源数据（推送链接需带 utm_source）</div>';
+
+  const pvc=pg.pv_by_campaign||[];
+  const pvcMax=Math.max(...pvc.map(s=>s.pv),1);
+  document.getElementById('pvCampaign').innerHTML=pvc.length?pvc.map(s=>
+    `<div class="bar-row"><div class="lbl" title="${esc(s.campaign)}">${esc(s.campaign)}</div>
+      <div class="bar-track"><div class="bar-fill" style="width:${barPct(s.pv,pvcMax)}%"></div></div>
+      <div class="v">${s.pv} PV</div></div>`).join(''):'<div class="empty">暂无活动数据</div>';
+
+  // 每日趋势图
+  const byDay=d.clicks_by_day||[];
+  document.getElementById('trendHint').textContent=byDay.length?`共 ${byDay.length} 个有数据日期`:'';
+  document.getElementById('dailyChart').innerHTML=dailyChartSVG(byDay);
+
+  // 事件类型环图
+  const evPairs=Object.keys(be).map(k=>[EVENT_LABELS[k]||k,be[k],EVENT_COLORS[k]||'#94a3b8']).filter(p=>p[1]>0);
+  document.getElementById('eventChart').innerHTML=donutSVG(evPairs);
+
+  const secs=d.ctr_by_section||[];
+  const mx=Math.max(...secs.map(s=>s.clicks),1);
+  document.getElementById('secHint').textContent=secs.length?`共 ${secs.length} 个板块`:'';
+  document.getElementById('sections').innerHTML=secs.length?secs.map(s=>
+    `<div class="bar-row"><div class="lbl" title="${esc(s.section)}">${esc(s.section)}</div>
+      <div class="bar-track"><div class="bar-fill" style="width:${barPct(s.clicks,mx)}%"></div></div>
+      <div class="v">${s.clicks} · ${(s.share*100).toFixed(0)}%</div></div>`).join(''):'<div class="empty">暂无数据</div>';
+
+  const top=d.top_items||[];
+  topItemsCache={};
+  top.forEach(it=>{if(it.url)topItemsCache[it.url]=it;});
+  const topBox=document.getElementById('topItems');
+  topBox.innerHTML=top.length?top.map(it=>`
+    <div class="item" style="cursor:pointer" data-action="detail" data-url="${esc(it.url)}">
+      <div class="item-main">
+        <div class="item-title">${esc(it.title||it.url)}</div>
+        <div class="item-meta">
+          <span class="tag">${esc(it.section||'未分类')}</span>
+          ${esc(it.source_name||'')} ${it.source_name?'·':''} ${esc(host(it.url))}
+          ${it.task?`<span class="tag" style="margin-left:6px">${esc(it.task)}</span>`:''}
+        </div>
+        ${it.content?`<div class="item-desc">${esc(it.content.slice(0,160))}${it.content.length>160?'…':''}</div>`:''}
+      </div>
+      <div class="item-count"><div class="n">${it.clicks}</div><div class="u">点击</div></div>
+    </div>`).join(''):'<div class="empty">该时段暂无点击</div>';
+  bindUrlActions(topBox);
+
+  const src=d.ctr_by_source||[];
+  document.getElementById('sources').innerHTML=src.length?
+    `<table><thead><tr><th>域名</th><th class="num">点击</th></tr></thead><tbody>${src.map(s=>`<tr><td>${esc(s.domain)}</td><td class="num">${s.clicks}</td></tr>`).join('')}</tbody></table>`
+    :'<div class="empty">暂无</div>';
+
+  const tk=d.ctr_by_task||[];
+  document.getElementById('tasks').innerHTML=tk.length?
+    `<table><thead><tr><th>任务</th><th class="num">点击</th></tr></thead><tbody>${tk.map(s=>`<tr><td>${esc(s.task)}</td><td class="num">${s.clicks}</td></tr>`).join('')}</tbody></table>`
+    :'<div class="empty">暂无</div>';
+
+  const sug=d.weight_suggestions||{};
+  const rows=[...(sug.source_boost||[]).map(r=>({...r,kind:'来源 '+r.domain})),
+              ...(sug.task_boost||[]).map(r=>({...r,kind:'任务 '+r.task}))];
+  document.getElementById('suggestions').innerHTML=rows.length?
+    `<table><thead><tr><th>对象</th><th class="num">当前</th><th class="num">建议</th><th class="num">delta</th><th class="num">点击</th></tr></thead><tbody>${rows.map(r=>{
+      const dl=r.delta>0?`<span class="delta-up">+${r.delta}</span>`:`<span class="delta-down">${r.delta}</span>`;
+      return `<tr><td>${esc(r.kind)}</td><td class="num">${r.current}</td><td class="num">${r.suggested}</td><td class="num">${dl}</td><td class="num">${r.clicks}</td></tr>`;
+    }).join('')}</tbody></table>`
+    :`<div class="empty">暂无建议（调权建议需源/任务点击 ≥ ${sug.min_clicks||10}；热门沉淀门槛为 ${d.hot_threshold||3}）</div>`;
+}
+
+async function loadHot(){
+  const box=document.getElementById('hotItems');
+  box.innerHTML='<div class="loading">加载历史热门...</div>';
+  try{
+    const r=await fetch('/api/admin/hot-items?limit=50');
+    if(!r.ok){box.innerHTML='<div class="empty">加载失败 HTTP '+r.status+'</div>';return}
+    const d=await r.json();
+    document.getElementById('thr').textContent=d.threshold||3;
+    const items=d.items||[];
+    hotItemsCache={};
+    items.forEach(it=>{if(it.source_url)hotItemsCache[it.source_url]=it;});
+    box.innerHTML=items.length?items.map(it=>`
+      <div class="item" style="cursor:pointer" data-action="detail" data-url="${esc(it.source_url)}">
+        <div class="item-main">
+          <div class="item-title">${esc(it.title||it.source_url)}</div>
+          <div class="item-meta">
+            <span class="tag">${esc(it.section||'未分类')}</span>
+            ${esc(it.source_name||'')} ${it.source_name?'·':''} ${esc(host(it.source_url))}
+            <a class="link" data-action="trend" data-url="${esc(it.source_url)}" href="#">查看趋势</a>
+          </div>
+          ${it.content?`<div class="item-desc">${esc(it.content.slice(0,160))}${it.content.length>160?'…':''}</div>`:''}
+          <div class="item-meta" style="margin-top:6px">首次 ${esc(it.first_seen||'')} · 最近 ${esc(it.last_seen||'')}</div>
+        </div>
+        <div class="item-count"><div class="n">${it.total_clicks}</div><div class="u">累计点击</div></div>
+      </div>`).join(''):'<div class="empty">暂无历史热门（达到门槛后会自动沉淀）</div>';
+    bindUrlActions(box);
+    box.dataset.loaded='1';
+  }catch(e){box.innerHTML='<div class="empty">加载失败：'+esc(e.message)+'</div>'}
+}
+
+async function loadTrend(url){
+  const card=document.getElementById('trendCard');
+  card.style.display='block';
+  document.getElementById('trendTitle').textContent='趋势 · '+host(url);
+  document.getElementById('trendChart').innerHTML='<div class="loading">加载趋势...</div>';
+  try{
+    const r=await fetch('/api/admin/hot-trend?url='+encodeURIComponent(url)+'&days=30');
+    const d=await r.json();
+    const trend=d.trend||[];
+    if(!trend.length){document.getElementById('trendChart').innerHTML='<div class="empty">暂无历史快照</div>';return}
+    const mx=Math.max(...trend.map(t=>t.clicks),1);
+    document.getElementById('trendChart').innerHTML=
+      `<div class="trend">${trend.slice().reverse().map(t=>`<div class="b" style="height:${barPct(t.clicks,mx)}%" title="${esc(t.date)}: ${t.clicks}"></div>`).join('')}</div>`
+      +`<div class="muted" style="margin-top:8px">最近 ${trend.length} 个有数据的日期（最早 ${esc(trend[trend.length-1].date)} → 最近 ${esc(trend[0].date)}）</div>`
+      +`<table style="margin-top:10px"><thead><tr><th>日期</th><th class="num">点击</th></tr></thead><tbody>${trend.map(t=>`<tr><td>${esc(t.date)}</td><td class="num">${t.clicks}</td></tr>`).join('')}</tbody></table>`;
+  }catch(e){document.getElementById('trendChart').innerHTML='<div class="empty">加载失败</div>'}
+}
+function closeTrend(){document.getElementById('trendCard').style.display='none'}
+
+function sectionLabel(task, section){
+  if(section==='policy'||['policy-official','global-news'].includes(task)) return '政策动态';
+  if(section==='industry'||['logistics-daily','crossborder-platform','shipping-port'].includes(task)) return '行业动态';
+  return section||'未分类';
+}
+
+async function openDetail(url){
+  if(!url) return;
+  const cache=topItemsCache[url]||hotItemsCache[url]||{};
+  const overlay=document.getElementById('po');
+  overlay.classList.add('open');
+  document.body.style.overflow='hidden';
+  // 即时填充（用埋点快照）
+  document.getElementById('pt').textContent=cache.title||cache.source_url||url;
+  document.getElementById('ps').textContent=(cache.source_name||'')+' · '+sectionLabel(cache.task,cache.section);
+  const tags=[cache.section,cache.task].filter(Boolean).map(t=>`<span class="panel-tag">${esc(t)}</span>`).join('');
+  document.getElementById('pm').innerHTML=tags;
+  const summary=(cache.content||'').trim();
+  document.getElementById('pd').innerHTML=summary?`<div class="panel-block"><div class="panel-block-title">内容简介</div><div class="panel-block-body">${esc(summary)}</div></div>`:'<div class="panel-block-body muted">加载中...</div>';
+  const pl=document.getElementById('pl');
+  pl.href=url;
+  try{pl.textContent='查看原文 · '+host(url);}catch(e){pl.textContent='查看原文';}
+  // 拉取 items 表完整字段补全
+  let enriched=false;
+  try{
+    const r=await fetch('/api/admin/item-detail?url='+encodeURIComponent(url));
+    const d=await r.json();
+    if(d.ok&&d.found&&d.item){
+      enriched=true;
+      const it=d.item;
+      document.getElementById('pt').textContent=it.title||cache.title||url;
+      document.getElementById('ps').textContent=(it.source_name||cache.source_name||'')+' · '+sectionLabel(it.task_type,cache.section);
+      const tarr=[sectionLabel(it.task_type,cache.section)];
+      (it.ai_tags||[]).slice(0,6).forEach(t=>tarr.push(t));
+      document.getElementById('pm').innerHTML=tarr.map(t=>`<span class="panel-tag">${esc(t)}</span>`).join('');
+      const blocks=[];
+      const sum=(it.summary||'').trim();
+      const ana=(it.analysis||'').trim();
+      if(ana) blocks.push(`<div class="panel-block"><div class="panel-block-title">AI 解读 / 有什么影响</div><div class="panel-block-body strong">${esc(ana)}</div></div>`);
+      if(sum) blocks.push(`<div class="panel-block"><div class="panel-block-title">内容简介</div><div class="panel-block-body">${esc(sum)}</div></div>`);
+      document.getElementById('pd').innerHTML=blocks.join('')||'<div class="panel-block-body muted">暂无详细摘要。</div>';
+    }
+  }catch(e){/* 忽略，保留快照 */}
+  if(!enriched && !summary){
+    document.getElementById('pd').innerHTML='<div class="panel-block-body muted">未找到对应条目详情（可能已清理或为测试数据）。</div>';
+  }
+}
+function closeDetail(){
+  document.getElementById('po').classList.remove('open');
+  document.body.style.overflow='';
+}
+
+loadAll();
+</script>
+</body>
+</html>

@@ -85,6 +85,12 @@ body { font-family: -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","M
 .btn-scrape { background:var(--blue); color:#fff; box-shadow:0 2px 6px rgba(26,95,220,0.2); }
 .btn-scrape:hover { background:var(--blue-dark); transform:translateY(-1px); }
 .btn-scrape:disabled { background:#cbd5e0; cursor:not-allowed; transform:none; box-shadow:none; }
+.btn-ghost { background:#fff; border:1px solid var(--border); color:var(--text); }
+.btn-ghost:hover { border-color:var(--blue); color:var(--blue); }
+.feat-tab { padding:6px 14px; font-size:12px; }
+.feat-tab.active { background:var(--blue); color:#fff; border-color:var(--blue); }
+.candidate-row.excluded { opacity:.55; }
+.candidate-row.excluded .candidate-title::after { content:'（被规则排除）'; font-size:11px; color:var(--err); margin-left:6px; }
 .btn-all {
   background:linear-gradient(135deg,var(--blue),var(--blue-dark)); color:#fff;
   padding:12px 28px; font-size:15px; border-radius:10px;
@@ -132,7 +138,17 @@ body { font-family: -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","M
         <div class="module-name">今日精选（最多 5 条）</div>
         <div class="featured-meta" id="featuredMeta">加载候选中...</div>
       </div>
-      <button class="btn btn-finalize" onclick="finalizeFeatured()" id="btnFinalize" disabled>定稿并生成影响</button>
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+        <label class="featured-meta" style="display:flex;align-items:center;gap:6px;cursor:pointer;user-select:none;" title="勾选后对全部已选条目重新调 DeepSeek；默认只对新换上的条目排版">
+          <input type="checkbox" id="forceLlm" style="margin:0;">全部重新排版
+        </label>
+        <button class="btn btn-finalize" onclick="finalizeFeatured()" id="btnFinalize" disabled>定稿并生成影响</button>
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+      <button class="btn btn-ghost feat-tab active" id="tabCand" onclick="switchFeaturedMode('candidates')">评分候选 Top15</button>
+      <button class="btn btn-ghost feat-tab" id="tabPool" onclick="switchFeaturedMode('pool')">全部行业·政策（手动勾选）</button>
+      <span class="featured-meta" id="poolHint" style="display:none">与 daily 行业动态+政策动态可见内容对齐，均可勾选入精选</span>
     </div>
     <div class="candidate-list" id="candidateList">
       <div class="candidate-sub">正在加载候选池...</div>
@@ -148,6 +164,17 @@ body { font-family: -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","M
     <button class="btn btn-scrape" onclick="clearDrafts(1)" style="background:#94a3b8;">清理昨天之前</button>
     <span style="font-size:12px;color:var(--muted);align-self:center;" id="cacheInfo"></span>
   </div>
+
+  <div class="section-title">📊 点击分析（埋点）</div>
+  <a href="/analytics" style="display:block;text-decoration:none;color:inherit;">
+    <div class="featured-panel" style="cursor:pointer;display:flex;align-items:center;gap:16px;justify-content:space-between;">
+      <div>
+        <div class="module-name">埋点分析模块 →</div>
+        <div class="featured-meta">用户点击热度、热门条目、历史趋势与调权建议（独立页面）</div>
+      </div>
+      <div class="featured-meta" style="font-size:13px;color:var(--blue);font-weight:600;white-space:nowrap;">进入模块 →</div>
+    </div>
+  </a>
 
   <div class="section-title">📋 运行日志</div>
   <div class="log-area" id="logArea">
@@ -169,6 +196,7 @@ const MODULES = [
 const MAX_FEATURED = 5;
 let featuredCandidates = [];
 let selectedFeatured = new Set();
+let featuredMode = 'candidates'; // 'candidates' | 'pool'
 
 function log(msg, cls='') {
   const now = new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
@@ -177,12 +205,23 @@ function log(msg, cls='') {
   area.scrollTop = area.scrollHeight;
 }
 
+function switchFeaturedMode(mode) {
+  featuredMode = mode;
+  document.getElementById('tabCand').classList.toggle('active', mode === 'candidates');
+  document.getElementById('tabPool').classList.toggle('active', mode === 'pool');
+  document.getElementById('poolHint').style.display = mode === 'pool' ? '' : 'none';
+  loadFeaturedCandidates();
+}
+
 async function loadFeaturedCandidates() {
   const list = document.getElementById('candidateList');
   const meta = document.getElementById('featuredMeta');
   const btn = document.getElementById('btnFinalize');
   try {
-    const resp = await fetch('/api/briefing/featured/candidates');
+    const url = featuredMode === 'pool'
+      ? '/api/briefing/featured/pool'
+      : '/api/briefing/featured/candidates';
+    const resp = await fetch(url);
     const data = await resp.json();
     featuredCandidates = data.items || [];
     selectedFeatured = new Set((data.selected_urls || []).filter(Boolean));
@@ -192,28 +231,32 @@ async function loadFeaturedCandidates() {
       btn.disabled = true;
       return;
     }
-    meta.textContent = `${data.date || ''} · 候选 ${featuredCandidates.length} 条 · 已选 ${selectedFeatured.size}/${MAX_FEATURED}` + (data.finalized ? ' · 已定稿' : '');
-    list.innerHTML = featuredCandidates.map(item => {
-      const url = item.source_url || '';
-      const checked = selectedFeatured.has(url) ? 'checked' : '';
-      const theme = item.theme ? `<span class="candidate-tag">${item.theme}</span>` : '';
-      const score = item.featured_score ? `<span class="candidate-tag">${item.featured_score}分</span>` : '';
-      const section = item.section === 'policy' ? '政策动态' : '行业动态';
-      return `<label class="candidate-row">
-        <input type="checkbox" value="${url}" ${checked} onchange="toggleFeatured(this)">
-        <div class="candidate-main">
-          <div class="candidate-title">${item.title || '无标题'}</div>
-          <div class="candidate-sub">${item.source_name || ''} · ${section}</div>
-          <div class="candidate-tags">${theme}${score}<span class="candidate-tag">${section}</span></div>
-        </div>
-      </label>`;
-    }).join('');
+    meta.textContent = `${data.date || ''} · ${featuredMode === 'pool' ? '全量' : '候选'} ${featuredCandidates.length} 条 · 已选 ${selectedFeatured.size}/${MAX_FEATURED}` + (data.finalized ? ' · 已定稿' : '');
+    list.innerHTML = featuredCandidates.map(item => renderCandidateRow(item)).join('');
     updateFinalizeButton();
   } catch (e) {
     list.innerHTML = `<div class="candidate-sub">加载候选失败：${e.message}</div>`;
     meta.textContent = '候选加载失败';
     btn.disabled = true;
   }
+}
+
+function renderCandidateRow(item) {
+  const url = item.source_url || '';
+  const checked = selectedFeatured.has(url) ? 'checked' : '';
+  const theme = item.theme ? `<span class="candidate-tag">${item.theme}</span>` : '';
+  const score = item.featured_score ? `<span class="candidate-tag">${item.featured_score}分</span>` : '';
+  const section = item.section === 'policy' ? '政策动态' : '行业动态';
+  const exclCls = item.excluded ? ' excluded' : '';
+  const titleAttr = item.excluded && item.exclude_reason ? ` title="${item.exclude_reason}"` : '';
+  return `<label class="candidate-row${exclCls}"${titleAttr}>
+    <input type="checkbox" value="${url}" ${checked} onchange="toggleFeatured(this)">
+    <div class="candidate-main">
+      <div class="candidate-title">${item.title || '无标题'}</div>
+      <div class="candidate-sub">${item.source_name || ''} · ${section}</div>
+      <div class="candidate-tags">${theme}${score}<span class="candidate-tag">${section}</span></div>
+    </div>
+  </label>`;
 }
 
 function toggleFeatured(el) {
@@ -245,16 +288,34 @@ async function finalizeFeatured() {
   if (!urls.length) return;
   btn.disabled = true;
   btn.textContent = '定稿中...';
-  log(`开始定稿今日精选 ${urls.length} 条（含 LLM 生成影响）...`, 'warn');
+  const bypass = featuredMode === 'pool';
+  const forceLlm = !!document.getElementById('forceLlm')?.checked;
+  const modeHint = forceLlm ? '强制全部重排版' : '增量（未改条目复用）';
+  log(`开始定稿今日精选 ${urls.length} 条（${bypass ? '手动勾选·跳过规则' : '按规则'}，${modeHint}）...`, 'warn');
   try {
     const resp = await fetch('/api/briefing/featured', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ source_urls: urls, use_llm: true }),
+      body: JSON.stringify({
+        source_urls: urls,
+        use_llm: true,
+        bypass_filters: bypass,
+        force_llm: forceLlm,
+      }),
     });
     const data = await resp.json();
     if (data.ok) {
-      log(`✅ 今日精选定稿完成：${data.total} 条`, 'ok');
+      const reused = data.reused_count ?? 0;
+      const fresh = data.llm_fresh_count ?? 0;
+      const selected = data.selected_total ?? data.total;
+      const pushTotal = data.push_total ?? data.total;
+      const backfill = data.push_backfill_count ?? 0;
+      const backfillReused = data.push_backfill_reused ?? 0;
+      let msg = `✅ 今日精选定稿完成：网页 ${selected} 条 · 推送存盘 ${pushTotal} 条（复用 ${reused} · 新排版 ${fresh}`;
+      if (backfill || backfillReused) {
+        msg += ` · 补位新 ${backfill} · 补位复用 ${backfillReused}`;
+      }
+      log(msg + '）', 'ok');
       if ((data.missing_urls || []).length) {
         log(`⚠️ 有 ${data.missing_urls.length} 条未找到或已被过滤`, 'warn');
       }

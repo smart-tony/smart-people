@@ -197,6 +197,16 @@
         "enabled": true,
         "llm_task": "global-logistics-risk",
         "note": "中国关税调整、加征、暂停、降税、税则调整等财政部公告"
+      },
+      {
+        "id": "amz123_kx_policy",
+        "name": "跨境快讯｜AMZ123跨境政策",
+        "url": "https://www.amz123.com/kx",
+        "enabled": true,
+        "extractor": "amz123_kx",
+        "category_id": 6,
+        "llm_task": "global-logistics-risk",
+        "note": "AMZ123 跨境快讯「跨境政策」分类；API ugc/v1/user_content/kx_list"
       }
     ],
     "crossborder-platform": [
@@ -236,9 +246,19 @@
         "id": "amz123",
         "name": "平台与卖家｜AMZ123",
         "url": "https://www.amz123.com/?p=597",
-        "enabled": true,
+        "enabled": false,
         "llm_task": "cn-logistics-industry",
-        "note": "亚马逊政策、工具、卖家服务"
+        "note": "已停用：改由 amz123_kx_platform / amz123_kx_policy 按 /kx 分类接入"
+      },
+      {
+        "id": "amz123_kx_platform",
+        "name": "跨境快讯｜AMZ123平台动态",
+        "url": "https://www.amz123.com/kx",
+        "enabled": true,
+        "extractor": "amz123_kx",
+        "category_id": 8,
+        "llm_task": "cn-logistics-industry",
+        "note": "AMZ123 跨境快讯「平台动态」分类；API ugc/v1/user_content/kx_list"
       },
       {
         "id": "kuajingyan",

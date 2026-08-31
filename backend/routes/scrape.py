@@ -251,6 +251,139 @@ def pick_sources(task_type: str, source_ids: list[str]) -> list[dict]:
     return selected
 
 
+AMZ123_KX_LIST_API = "https://api.amz123.com/ugc/v1/user_content/kx_list"
+AMZ123_KX_CATEGORIES = {
+    6: "跨境政策",
+    8: "平台动态",
+}
+
+
+def _parse_amz123_kx_list_payload(payload: dict, *, limit: int = 20) -> list[RawArticle]:
+    """解析 AMZ123 跨境快讯 kx_list API 返回，按时间倒序展平。"""
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(data, dict):
+        return []
+    row_map = data.get("row_map") or {}
+    if not isinstance(row_map, dict):
+        return []
+
+    articles: list[RawArticle] = []
+    seen: set[str] = set()
+    # row_map key 多为日界 unix；按大到小取最近几天
+    for day_key in sorted(row_map.keys(), key=lambda x: int(x) if str(x).isdigit() else 0, reverse=True):
+        day_bucket = row_map.get(day_key) or {}
+        items = []
+        if isinstance(day_bucket, dict):
+            items = day_bucket.get("kx_content") or day_bucket.get("rows") or []
+        elif isinstance(day_bucket, list):
+            items = day_bucket
+        if not isinstance(items, list):
+            continue
+        # 日界 unix → 当天日期（业务时区），作为条目发布日期兜底
+        day_date = ""
+        if str(day_key).isdigit():
+            try:
+                from settings import get_app_tz
+                day_date = datetime.fromtimestamp(int(day_key), tz=get_app_tz()).strftime("%Y-%m-%d")
+            except (OSError, ValueError, OverflowError):
+                day_date = ""
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            title = str(item.get("title") or "").strip()
+            item_id = str(item.get("id") or "").strip()
+            href = str(item.get("url") or "").strip()
+            if not href and item_id:
+                href = f"https://www.amz123.com/kx/{item_id}"
+            if not title or len(title) < 8 or not href or href in seen:
+                continue
+            if href.startswith("/"):
+                href = "https://www.amz123.com" + href
+            seen.add(href)
+            desc = str(item.get("description") or item.get("content") or "").strip()
+            # 条目级 published_at（秒）优先，回退日界
+            pub_date = day_date
+            pa = item.get("published_at")
+            if isinstance(pa, (int, float)) and pa > 0:
+                try:
+                    from settings import get_app_tz
+                    pub_date = datetime.fromtimestamp(int(pa), tz=get_app_tz()).strftime("%Y-%m-%d")
+                except (OSError, ValueError, OverflowError):
+                    pass
+            article = RawArticle(title=title[:150], url=href)
+            if desc:
+                snippet = desc[:2000]
+                if pub_date:
+                    snippet = _prepend_publish_date(snippet, pub_date)
+                article.content_snippet = snippet
+            elif pub_date:
+                article.content_snippet = f"[发布日期: {pub_date}]"
+            articles.append(article)
+            if len(articles) >= limit:
+                return articles
+    return articles
+
+
+async def _fetch_amz123_kx_source(
+    src: dict, limit: int, client: httpx.AsyncClient
+) -> tuple[list[RawArticle], list[str]]:
+    """按分类拉取 AMZ123 跨境快讯（政策=6 / 平台=8）。"""
+    src_name = src.get("name", src.get("id", "?"))
+    try:
+        category_id = int(src.get("category_id") or 0)
+    except (TypeError, ValueError):
+        category_id = 0
+    if category_id not in AMZ123_KX_CATEGORIES:
+        return [], [f"{src_name}: 无效 category_id={src.get('category_id')}"]
+
+    body = {
+        "is_important": -1,
+        "category_id": category_id,
+        "start_time": -1,
+        "end_time": -1,
+        "keyword": "",
+        "is_query_zb": 1,
+        "topic_id": 0,
+        "is_query_total_count": 0,
+    }
+    try:
+        resp = await client.post(
+            AMZ123_KX_LIST_API,
+            json=body,
+            timeout=20.0,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
+                "Origin": "https://www.amz123.com",
+                "Referer": "https://www.amz123.com/kx",
+                "Content-Type": "application/json",
+            },
+        )
+        resp.raise_for_status()
+        payload = resp.json()
+    except Exception as exc:
+        return [], [f"{src_name}: AMZ123 kx_list 请求失败: {exc}"]
+
+    if not isinstance(payload, dict):
+        return [], [f"{src_name}: AMZ123 kx_list 返回非 JSON 对象"]
+    status = payload.get("status")
+    try:
+        status_ok = int(status) == 0
+    except (TypeError, ValueError):
+        status_ok = False
+    if not status_ok:
+        info = payload.get("info")
+        return [], [f"{src_name}: AMZ123 kx_list 失败 status={status} info={info}"]
+
+    articles = _parse_amz123_kx_list_payload(payload, limit=limit)
+    for a in articles:
+        a.source_id = src.get("id", "")
+        a.source_name = src.get("name", src.get("id", "?"))
+        a.module = src.get("module", "")
+    if not articles:
+        return [], [f"{src_name}: AMZ123 kx_list 未返回条目（{AMZ123_KX_CATEGORIES[category_id]}）"]
+    return articles, []
+
+
 # ═══════════════════════════════════════════════════════════
 # Stage ② — 专用选择器：按来源域名匹配解析策略
 # ═══════════════════════════════════════════════════════════
@@ -989,6 +1122,10 @@ async def _fetch_one_source(src: dict, limit: int, client: httpx.AsyncClient) ->
     if not src_url:
         return [], []
 
+    # AMZ123 跨境快讯：走分类 API，不解析 SPA HTML
+    if (src.get("extractor") or "") == "amz123_kx":
+        return await _fetch_amz123_kx_source(src, limit, client)
+
     try:
         resp = await client.get(
             src_url,
@@ -1390,6 +1527,11 @@ def _fallback_extract_body(html: str, article) -> str:
 
 async def _enrich_one(article: RawArticle, client: httpx.AsyncClient) -> RawArticle:
     """并发抓取单篇文章正文和封面图 — trafilatura 优先，回退手写选择器"""
+    # AMZ123 跨境快讯：列表 description 即官方快讯正文，/kx/{id} 是 SPA 详情页
+    # 抓它通常抽不到正文反而把摘要洗没；无论长短都信任列表摘要，跳过详情抓取
+    if "amz123.com" in (article.url or "") and "/kx/" in (article.url or ""):
+        return article
+
     try:
         resp = await client.get(
             article.url,
@@ -1706,27 +1848,38 @@ def _compact_content_with_llm(article: RawArticle, task_type: str) -> tuple[str,
         return article.content_snippet or "", 0
 
 
-def compact_long_article_contents_with_llm(
+async def compact_long_article_contents_with_llm(
     articles: list[RawArticle],
     task_type: str,
 ) -> tuple[list[RawArticle], int, int]:
-    """对 trafilatura 已提取但过长的正文做 LLM 精炼。"""
-    compacted_count = 0
-    tokens_used = 0
+    """对 trafilatura 已提取但过长的正文做 LLM 精炼。
+
+    并行调用 DeepSeek（受 COMPACT_LONG_BODY_CONCURRENCY 限流，默认 4），
+    把串行最坏 8×12s≈96s 压到 ~12s，避免抓取管道整体超时。
+    """
     max_items = max(0, _env_int("COMPACT_LONG_BODY_MAX_ITEMS", 8))
     if max_items <= 0:
         return articles, 0, 0
-    for article in articles:
-        if compacted_count >= max_items:
-            break
-        if not _should_compact_long_body_with_llm(article, task_type):
-            continue
+
+    targets = [a for a in articles if _should_compact_long_body_with_llm(a, task_type)][:max_items]
+    if not targets:
+        return articles, 0, 0
+
+    concurrency = max(1, _env_int("COMPACT_LONG_BODY_CONCURRENCY", 4))
+    sem = asyncio.Semaphore(concurrency)
+
+    async def _one(article: RawArticle) -> tuple[RawArticle, str | None, int]:
         before = article.content_snippet or ""
-        after, tokens = _compact_content_with_llm(article, task_type)
-        tokens_used += tokens
+        async with sem:
+            after, tokens = await run_in_threadpool(_compact_content_with_llm, article, task_type)
         if after and after != before:
             article.content_snippet = after
-            compacted_count += 1
+            return article, after, tokens
+        return article, None, tokens
+
+    results = await asyncio.gather(*[_one(a) for a in targets])
+    compacted_count = sum(1 for _, after, _ in results if after is not None)
+    tokens_used = sum(t for _, _, t in results)
     return articles, compacted_count, tokens_used
 
 
@@ -2536,8 +2689,7 @@ async def fetch_pipeline(req: FetchRequest):
         if cleaned_count:
             fetch_errors.append(f"ContentAgent 已清洗 {cleaned_count} 条正文模板噪音。")
 
-        unique_articles, compacted_count, compact_tokens = await run_in_threadpool(
-            compact_long_article_contents_with_llm,
+        unique_articles, compacted_count, compact_tokens = await compact_long_article_contents_with_llm(
             unique_articles,
             req.task_type,
         )
@@ -2562,8 +2714,7 @@ async def fetch_pipeline(req: FetchRequest):
                 )
                 if cleaned_count:
                     fetch_errors.append(f"ContentAgent 已清洗 {cleaned_count} 条补充正文模板噪音。")
-                fallback_articles, compacted_count, compact_tokens = await run_in_threadpool(
-                    compact_long_article_contents_with_llm,
+                fallback_articles, compacted_count, compact_tokens = await compact_long_article_contents_with_llm(
                     fallback_articles,
                     req.task_type,
                 )
