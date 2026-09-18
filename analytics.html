@@ -250,8 +250,8 @@ function bindUrlActions(root){
   });
 }
 
-const EVENT_COLORS={item_click:'#1A5FDC',outlink_click:'#059669',tab_switch:'#d97706',page_view:'#7c3aed',heartbeat:'#0891b2',scroll_depth:'#db2777'};
-const EVENT_LABELS={item_click:'卡片点击',outlink_click:'外链点击',tab_switch:'切栏',page_view:'页面打开',heartbeat:'阅读心跳',scroll_depth:'滚动深度'};
+const EVENT_COLORS={item_click:'#1A5FDC',outlink_click:'#059669',tab_switch:'#d97706',page_view:'#7c3aed',heartbeat:'#0891b2',scroll_depth:'#db2777',mn_detail_close:'#64748b',mn_history_switch:'#ea580c',mn_page_leave:'#0f766e',mn_share_receive:'#9333ea'};
+const EVENT_LABELS={item_click:'卡片点击',outlink_click:'外链点击',tab_switch:'切栏',page_view:'页面打开',heartbeat:'阅读心跳',scroll_depth:'滚动深度',mn_detail_close:'详情关闭',mn_history_switch:'历史切换',mn_page_leave:'页面离开',mn_share_receive:'推送到达'};
 
 function dailyChartSVG(data){
   if(!data||!data.length) return '<div class="chart-empty">该时段暂无点击</div>';

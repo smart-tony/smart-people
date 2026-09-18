@@ -37,6 +37,59 @@ class TrackDBTest(unittest.TestCase):
         self.assertEqual(len(hit[0]["title"]), 200)
         self.assertEqual(len(hit[0]["content"]), 1000)
 
+    def test_standard_event_is_canonical_and_idempotent(self):
+        import db
+
+        event_id = "EVT_test_standard_0001"
+        payload = {
+            "event_name": "mn_card_click",
+            "event_id": event_id,
+            "event_time": "2099-01-01T08:00:00+08:00",
+            "session_id": "SESS_standard",
+            "page_id": "p_standard",
+            "page_instance_id": "p_inst_standard",
+            "news_date": "2099-01-01",
+            "content_id": "nws_standard",
+            "section_id": "行业动态",
+            "position": 3,
+            "detail_load_status": "success",
+            "content_title": "标准事件",
+            "content_body": "标准正文",
+        }
+        self.assertEqual(db.insert_event(payload), 1)
+        self.assertEqual(db.insert_event(payload), 0, "相同 event_id 必须幂等")
+        conn = db.get_db()
+        try:
+            row = conn.execute("SELECT * FROM events WHERE event_id = ?", (event_id,)).fetchone()
+        finally:
+            conn.close()
+        self.assertIsNotNone(row)
+        self.assertEqual(row["event"], "item_click", "旧分析口径继续可用")
+        self.assertEqual(row["event_name"], "mn_card_click")
+        self.assertEqual(row["content_id"], "nws_standard")
+        self.assertEqual(row["position"], 3)
+
+    def test_configured_pg_failure_does_not_fallback_to_sqlite(self):
+        import db
+        import tracking_pg
+
+        event_id = "EVT_pg_failure_no_fallback"
+        original_enabled = tracking_pg.enabled
+        original_insert = tracking_pg.insert_event
+        tracking_pg.enabled = lambda: True
+        tracking_pg.insert_event = lambda _row: (_ for _ in ()).throw(RuntimeError("pg unavailable"))
+        try:
+            self.assertEqual(db.insert_event({"event_name": "mn_page_view", "event_id": event_id}), -1)
+        finally:
+            tracking_pg.enabled = original_enabled
+            tracking_pg.insert_event = original_insert
+        conn = db.get_db()
+        try:
+            count = conn.execute("SELECT COUNT(*) FROM events WHERE event_id = ?", (event_id,)).fetchone()[0]
+        finally:
+            conn.close()
+        self.assertEqual(count, 0)
+
     def test_query_events_aggregate_shape(self):
         import db
         agg = db.query_events_aggregate(7)
@@ -143,6 +196,47 @@ class TrackRouteTest(unittest.TestCase):
         hit = [it for it in agg["top_items"] if it["url"] == url]
         self.assertTrue(hit)
         self.assertIn("SCFI", hit[0]["content"])
+
+    def test_track_endpoint_accepts_v1_standard_fields(self):
+        from fastapi.testclient import TestClient
+        from fastapi import FastAPI
+        import routes.track as track_mod
+
+        calls = []
+        orig = track_mod.insert_event
+        track_mod.insert_event = lambda event: calls.append(event) or 1
+        try:
+            app = FastAPI()
+            app.include_router(track_mod.router)
+            client = TestClient(app)
+            resp = client.post("/api/track", json={"events": [{
+                "event_name": "mn_detail_close",
+                "event_id": "EVT_route_standard",
+                "content_id": "nws_route_standard",
+                "close_type": "overlay",
+                "detail_duration_ms": 86000,
+                "page_id": "p_route_standard",
+            }]})
+        finally:
+            track_mod.insert_event = orig
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["event_name"], "mn_detail_close")
+        self.assertEqual(calls[0]["detail_duration_ms"], 86000)
+
+    def test_track_metrics_endpoint_exposes_low_cardinality_health(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        import routes.track as track_mod
+
+        app = FastAPI()
+        app.include_router(track_mod.router)
+        resp = TestClient(app).get("/api/track/metrics")
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("morning_tracking_storage_up 1", resp.text)
+        self.assertIn("morning_tracking_postgres_enabled 0", resp.text)
+        self.assertNotIn("user_id", resp.text)
+        self.assertNotIn("content_id", resp.text)
 
     def test_analytics_endpoint_shape(self):
         from fastapi.testclient import TestClient

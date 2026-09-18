@@ -4,13 +4,17 @@
 单文件 weeks.db，Python 自带 sqlite3，零依赖
 """
 import json
+import logging
 import os
 import sqlite3
 import threading
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from settings import local_date_bounds, today_local
+
+_log = logging.getLogger("tracking.store")
 
 ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = ROOT / "data" / "weeks.db"
@@ -95,14 +99,48 @@ def _init_tables(conn: sqlite3.Connection):
         CREATE TABLE IF NOT EXISTS events (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             event_time TEXT NOT NULL,
+            client_event_time TEXT DEFAULT '',
+            event_id TEXT,
+            event_name TEXT DEFAULT '',
+            schema_version TEXT DEFAULT '1.0',
             session_id TEXT DEFAULT '',
             event TEXT NOT NULL,
+            user_id TEXT DEFAULT '',
+            user_name TEXT DEFAULT '',
+            user_code TEXT DEFAULT '',
+            department_id TEXT DEFAULT '',
+            user_role TEXT DEFAULT '',
+            page_id TEXT DEFAULT '',
+            page_instance_id TEXT DEFAULT '',
+            entry_channel TEXT DEFAULT '',
+            news_date TEXT DEFAULT '',
+            env TEXT DEFAULT '',
+            client_type TEXT DEFAULT '',
             section TEXT DEFAULT '',
             task TEXT DEFAULT '',
             source_url TEXT DEFAULT '',
             title TEXT DEFAULT '',
             content TEXT DEFAULT '',
             content_date TEXT DEFAULT '',
+            content_id TEXT DEFAULT '',
+            section_id TEXT DEFAULT '',
+            position INTEGER,
+            detail_load_status TEXT DEFAULT '',
+            content_title TEXT DEFAULT '',
+            content_keywords TEXT DEFAULT '',
+            content_body TEXT DEFAULT '',
+            close_type TEXT DEFAULT '',
+            from_section_id TEXT DEFAULT '',
+            to_section_id TEXT DEFAULT '',
+            from_date TEXT DEFAULT '',
+            to_date TEXT DEFAULT '',
+            source TEXT DEFAULT '',
+            outlink_domain TEXT DEFAULT '',
+            load_status TEXT DEFAULT '',
+            detail_duration_ms INTEGER,
+            page_duration_ms INTEGER,
+            push_digest TEXT DEFAULT '',
+            section_counts TEXT DEFAULT '',
             extra TEXT DEFAULT '{}'
         );
         CREATE INDEX IF NOT EXISTS idx_events_time ON events(event_time);
@@ -129,13 +167,59 @@ def _migrate(conn: sqlite3.Connection):
 
 
 def _migrate_events(conn: sqlite3.Connection):
-    """events 表增量迁移：为旧表补 content 列。"""
+    """events 表增量迁移：兼容旧匿名埋点并补齐晨间星闻 V1.0 字段。"""
     try:
         cols = {r[1] for r in conn.execute("PRAGMA table_info(events)").fetchall()}
     except sqlite3.OperationalError:
         return
-    if "content" not in cols:
-        conn.execute("ALTER TABLE events ADD COLUMN content TEXT DEFAULT ''")
+    migrations = [
+        ("content", "TEXT DEFAULT ''"),
+        ("client_event_time", "TEXT DEFAULT ''"),
+        ("event_id", "TEXT"),
+        ("event_name", "TEXT DEFAULT ''"),
+        ("schema_version", "TEXT DEFAULT '1.0'"),
+        ("user_id", "TEXT DEFAULT ''"),
+        ("user_name", "TEXT DEFAULT ''"),
+        ("user_code", "TEXT DEFAULT ''"),
+        ("department_id", "TEXT DEFAULT ''"),
+        ("user_role", "TEXT DEFAULT ''"),
+        ("page_id", "TEXT DEFAULT ''"),
+        ("page_instance_id", "TEXT DEFAULT ''"),
+        ("entry_channel", "TEXT DEFAULT ''"),
+        ("news_date", "TEXT DEFAULT ''"),
+        ("env", "TEXT DEFAULT ''"),
+        ("client_type", "TEXT DEFAULT ''"),
+        ("content_id", "TEXT DEFAULT ''"),
+        ("section_id", "TEXT DEFAULT ''"),
+        ("position", "INTEGER"),
+        ("detail_load_status", "TEXT DEFAULT ''"),
+        ("content_title", "TEXT DEFAULT ''"),
+        ("content_keywords", "TEXT DEFAULT ''"),
+        ("content_body", "TEXT DEFAULT ''"),
+        ("close_type", "TEXT DEFAULT ''"),
+        ("from_section_id", "TEXT DEFAULT ''"),
+        ("to_section_id", "TEXT DEFAULT ''"),
+        ("from_date", "TEXT DEFAULT ''"),
+        ("to_date", "TEXT DEFAULT ''"),
+        ("source", "TEXT DEFAULT ''"),
+        ("outlink_domain", "TEXT DEFAULT ''"),
+        ("load_status", "TEXT DEFAULT ''"),
+        ("detail_duration_ms", "INTEGER"),
+        ("page_duration_ms", "INTEGER"),
+        ("push_digest", "TEXT DEFAULT ''"),
+        ("section_counts", "TEXT DEFAULT ''"),
+    ]
+    for col, typedef in migrations:
+        if col not in cols:
+            conn.execute(f"ALTER TABLE events ADD COLUMN {col} {typedef}")
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_events_event_id "
+        "ON events(event_id) WHERE event_id IS NOT NULL AND event_id != ''"
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_events_name_time ON events(event_name, event_time)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_events_user_date ON events(user_id, news_date)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_events_content ON events(content_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_events_page ON events(page_id, page_instance_id)")
 
 
 def insert_items(items: list[dict], auto_publish: bool = True) -> int:
@@ -563,38 +647,118 @@ def _row_to_dict(row) -> dict:
 _TRACK_EVENTS = {
     "item_click", "outlink_click", "tab_switch",
     "page_view", "heartbeat", "scroll_depth",
+    "mn_share_receive", "mn_page_view", "mn_card_click", "mn_detail_close",
+    "mn_outlink_click", "mn_section_switch", "mn_history_switch", "mn_page_leave",
 }
-# 打开卡片即记 item_click；不再单独埋 detail_open（与 item_click 语义重复）
-# page_view=页面打开（PV/UV，extra 带 utm_*）；heartbeat=阅读时长心跳；scroll_depth=滚动深度
+
+_LEGACY_TO_CANONICAL = {
+    "page_view": "mn_page_view",
+    "item_click": "mn_card_click",
+    "outlink_click": "mn_outlink_click",
+    "tab_switch": "mn_section_switch",
+}
+_CANONICAL_TO_LEGACY = {canonical: legacy for legacy, canonical in _LEGACY_TO_CANONICAL.items()}
+
+
+def canonical_event_name(name: str) -> str:
+    """返回标准事件名；旧事件继续兼容，技术事件保持原名。"""
+    cleaned = str(name or "").strip()
+    return _LEGACY_TO_CANONICAL.get(cleaned, cleaned)
 
 
 def insert_event(event: dict) -> int:
-    """写入一条匿名点击事件。字段做长度截断与白名单校验，永远不抛异常给调用方。"""
-    name = str(event.get("event") or "").strip()
-    if name not in _TRACK_EVENTS:
+    """写入一条埋点。新旧事件兼容、event_id 幂等，永远不抛异常给调用方。"""
+    requested_name = str(event.get("event_name") or event.get("event") or "").strip()
+    if requested_name not in _TRACK_EVENTS:
         return 0
-    title = str(event.get("title") or "")[:200]
-    content = str(event.get("content") or "")[:1000]
-    section = str(event.get("section") or "")[:64]
-    task = str(event.get("task") or "")[:64]
-    source_url = str(event.get("source_url") or "")[:500]
-    session_id = str(event.get("session_id") or "")[:64]
-    content_date = str(event.get("content_date") or "")[:10]
+    canonical_name = canonical_event_name(requested_name)
+    storage_name = _CANONICAL_TO_LEGACY.get(canonical_name, canonical_name)
+
+    def text(key: str, limit: int, fallback: str = "") -> str:
+        return str(event.get(key) or fallback or "").strip()[:limit]
+
+    def integer(key: str):
+        try:
+            value = event.get(key)
+            return int(value) if value not in (None, "") else None
+        except (TypeError, ValueError):
+            return None
+
+    event_id = text("event_id", 80) or str(uuid.uuid4())
+    section_id = text("section_id", 64, text("section", 64))
+    news_date = text("news_date", 10, text("content_date", 10))
+    content_title = text("content_title", 200, text("title", 200))
+    content_body = text("content_body", 2000, text("content", 2000))
     try:
-        extra = json.dumps(event.get("extra") or {}, ensure_ascii=False)[:1000]
+        extra = json.dumps(event.get("extra") or {}, ensure_ascii=False)[:2000]
     except (TypeError, ValueError):
         extra = "{}"
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
+    row = {
+        "event_time": now,
+        "client_event_time": text("event_time", 40),
+        "event_id": event_id,
+        "event_name": canonical_name,
+        "schema_version": text("schema_version", 16, "1.0"),
+        "session_id": text("session_id", 80),
+        "event": storage_name,
+        "user_id": text("user_id", 128),
+        "user_name": text("user_name", 128),
+        "user_code": text("user_code", 128),
+        "department_id": text("department_id", 256),
+        "user_role": text("user_role", 128),
+        "page_id": text("page_id", 80),
+        "page_instance_id": text("page_instance_id", 80),
+        "entry_channel": text("entry_channel", 32),
+        "news_date": news_date,
+        "env": text("env", 16),
+        "client_type": text("client_type", 32),
+        "section": section_id,
+        "task": text("task", 64),
+        "source_url": text("source_url", 500),
+        "title": content_title,
+        "content": content_body[:1000],
+        "content_date": news_date,
+        "content_id": text("content_id", 160),
+        "section_id": section_id,
+        "position": integer("position"),
+        "detail_load_status": text("detail_load_status", 32),
+        "content_title": content_title,
+        "content_keywords": text("content_keywords", 500),
+        "content_body": content_body,
+        "close_type": text("close_type", 32),
+        "from_section_id": text("from_section_id", 64),
+        "to_section_id": text("to_section_id", 64),
+        "from_date": text("from_date", 10),
+        "to_date": text("to_date", 10),
+        "source": text("source", 32),
+        "outlink_domain": text("outlink_domain", 255),
+        "load_status": text("load_status", 32),
+        "detail_duration_ms": integer("detail_duration_ms"),
+        "page_duration_ms": integer("page_duration_ms"),
+        "push_digest": text("push_digest", 2000),
+        "section_counts": text("section_counts", 2000),
+        "extra": extra,
+    }
+
+    from tracking_pg import enabled as tracking_pg_enabled, insert_event as insert_pg_event
+    if tracking_pg_enabled():
+        try:
+            row["event_time"] = datetime.now(timezone.utc)
+            return insert_pg_event(row)
+        except Exception as exc:
+            # 已配置 PG 时禁止静默回落 SQLite，否则生产会形成两套数据源。
+            _log.error("PostgreSQL 埋点写入失败: %s", exc, exc_info=True)
+            return -1
+
     conn = get_db()
     try:
+        columns = list(row)
+        placeholders = ",".join("?" for _ in columns)
         cursor = conn.execute(
-            """
-            INSERT INTO events
-            (event_time, session_id, event, section, task, source_url, title, content, content_date, extra)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (now, session_id, name, section, task, source_url, title, content, content_date, extra),
+            f"INSERT OR IGNORE INTO events ({','.join(columns)}) VALUES ({placeholders})",
+            [row[col] for col in columns],
         )
         conn.commit()
         return cursor.rowcount or 0
@@ -603,7 +767,7 @@ def insert_event(event: dict) -> int:
             conn.rollback()
         except Exception:
             pass
-        return 0
+        return -1
     finally:
         conn.close()
 
@@ -622,6 +786,10 @@ def _domain_of(url: str) -> str:
 def click_counts_by_urls(urls: list[str], today_str: str = "") -> dict[str, dict]:
     """返回 {url: {total, today}}。today 按业务时区自然日（默认 Asia/Shanghai）统计。"""
     from settings import local_date_bounds, today_local
+    from tracking_pg import click_counts_by_urls as pg_click_counts, enabled as tracking_pg_enabled
+
+    if tracking_pg_enabled():
+        return pg_click_counts(urls, (today_str or today_local()).strip())
 
     urls = [u for u in urls if u]
     if not urls:
@@ -651,6 +819,10 @@ def click_counts_by_urls(urls: list[str], today_str: str = "") -> dict[str, dict
 
 def query_events_aggregate(days: int = 7) -> dict:
     """聚合最近 days 天的点击事件，供 admin 看板与调权建议使用。"""
+    from tracking_pg import enabled as tracking_pg_enabled, query_events_aggregate as pg_query
+
+    if tracking_pg_enabled():
+        return pg_query(days)
     days = max(1, min(int(days or 7), 90))
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
     conn = get_db()
